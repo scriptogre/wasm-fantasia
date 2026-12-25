@@ -25,5 +25,8 @@ pub fn on_ability_start(source) {
         }
     }
 
+    if charged {
+        spend_fury(source);
+    }
     screen_shake(1.5);
 }

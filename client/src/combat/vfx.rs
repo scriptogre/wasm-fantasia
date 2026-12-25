@@ -119,6 +119,8 @@ fn tick_hit_flash(
 #[derive(Resource)]
 pub struct ArcSlashAssets {
     pub mesh: Handle<Mesh>,
+    pub finisher: Handle<Mesh>,
+    pub slam: Handle<Mesh>,
     pub hook: Handle<StandardMaterial>,
     pub material: Handle<StandardMaterial>,
 }
@@ -138,6 +140,11 @@ fn setup_phantom_fist_assets(
 ) {
     let arc_mesh = create_arc_mesh(VFX_RANGE, VFX_ARC_DEGREES.to_radians(), 0.16, 32);
     let mesh = meshes.add(arc_mesh);
+    let mut add_ring = |radius, height| {
+        meshes.add(create_arc_mesh(radius, std::f32::consts::TAU, height, 48))
+    };
+    let finisher = add_ring(VFX_RANGE * game_core::combat::FINISHER_REACH, 0.35);
+    let slam = add_ring(game_core::combat::ground_pound::RADIUS, 1.2);
 
     let material = StandardMaterial {
         base_color: Color::srgba(0.7, 0.85, 1.0, 0.4),
@@ -153,7 +160,13 @@ fn setup_phantom_fist_assets(
         emissive: LinearRgba::new(5.0, 2.0, 0.3, 1.0),
         ..material.clone()
     });
-    commands.insert_resource(ArcSlashAssets { mesh, hook, material: materials.add(material) });
+    commands.insert_resource(ArcSlashAssets {
+        mesh,
+        finisher,
+        slam,
+        hook,
+        material: materials.add(material),
+    });
 }
 
 fn create_arc_mesh(radius: f32, arc_angle: f32, height: f32, segments: u32) -> Mesh {
@@ -209,15 +222,15 @@ fn on_phantom_fist(
     };
 
     let Ok((tf, attack)) = transforms.get(on.attacker) else { return };
-    let (material, tilt) = match attack.get_animation() {
-        crate::models::Animation::MeleeHook => (&assets.hook, 0.0),
-        crate::models::Animation::PunchJab => (&assets.material, 0.12),
-        _ => (&assets.material, -0.12),
+    let (mesh, material, tilt, duration) = match attack.get_animation() {
+        crate::models::Animation::MeleeHook => (&assets.finisher, &assets.hook, 0.0, 0.22),
+        crate::models::Animation::PunchJab => (&assets.mesh, &assets.material, 0.12, 0.14),
+        _ => (&assets.mesh, &assets.material, -0.12, 0.14),
     };
     let start_scale = Vec3::new(0.4, 1.0, 0.4);
     commands.spawn((
-        ArcSlash { timer: 0.0, duration: 0.14, start_scale },
-        Mesh3d(assets.mesh.clone()),
+        ArcSlash { timer: 0.0, duration, start_scale },
+        Mesh3d(mesh.clone()),
         MeshMaterial3d(material.clone()),
         Transform::from_translation(tf.translation + Vec3::Y * 0.3)
             .with_rotation(tf.rotation * Quat::from_rotation_z(tilt))
@@ -797,10 +810,21 @@ fn on_landing_vfx(
 fn on_ground_pound_vfx(
     on: On<GroundPoundImpact>,
     effects: Option<Res<ParticleEffects>>,
+    rings: Option<Res<ArcSlashAssets>>,
     mut commands: Commands,
 ) {
     let event = on.event();
     let pos = event.position - Vec3::Y * 0.8;
+
+    if let Some(rings) = rings {
+        let start_scale = Vec3::new(0.1, 1.0, 0.1);
+        commands.spawn((
+            ArcSlash { timer: 0.0, duration: 0.4, start_scale },
+            Mesh3d(rings.slam.clone()),
+            MeshMaterial3d(rings.hook.clone()),
+            Transform::from_translation(pos + Vec3::Y * 0.4).with_scale(start_scale),
+        ));
+    }
 
     if let Some(effects) = effects {
         commands.spawn((

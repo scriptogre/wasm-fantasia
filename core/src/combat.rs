@@ -1,13 +1,37 @@
 //! Shared combat logic — constants, hit detection, timing, feedback.
 
-pub const KILL_GOAL: u32 = 24;
-pub const SLAM_FURY: i64 = 6;
+use crate::fury::Fury;
+
+pub const KILL_GOAL: u32 = 40;
+pub const SLAM_FURY: i64 = 10;
+/// The finisher reaches this much further than a punch.
+pub const FINISHER_REACH: f32 = 1.15;
 
 /// Return the wave number and the enemies still needed to clear it.
 pub fn next_wave(kills: u32) -> Option<(usize, u32)> {
-    [6, 14, KILL_GOAL].into_iter().enumerate()
+    [8, 22, KILL_GOAL].into_iter().enumerate()
         .find(|&(_, end)| kills < end)
         .map(|(index, end)| (index + 1, end - kills))
+}
+
+/// The leap takes time, so Fury about to expire does not count as charged.
+pub fn can_slam(fury: Fury) -> bool {
+    fury.stacks >= SLAM_FURY && fury.remaining_micros > 800_000
+}
+
+/// What one swing does. Prediction and the server read the same values.
+pub struct Swing {
+    pub ability: &'static str,
+    pub reach: f32,
+    pub launch: f32,
+}
+
+pub fn choose_swing(attack_animation: u8) -> Swing {
+    if attack_animation == attack_anim::MELEE_HOOK {
+        Swing { ability: "finisher", reach: FINISHER_REACH, launch: 5.5 }
+    } else {
+        Swing { ability: "melee_attack", reach: 1.0, launch: 3.0 }
+    }
 }
 
 pub mod defaults {
@@ -15,14 +39,23 @@ pub mod defaults {
     pub const ATTACK_DAMAGE: f32 = 25.0;
     pub const CRIT_CHANCE: f32 = 0.20;
     pub const CRIT_MULTIPLIER: f32 = 2.5;
-    pub const ATTACK_RANGE: f32 = 3.6;
-    pub const ATTACK_ARC: f32 = 150.0;
+    pub const ATTACK_RANGE: f32 = 4.0;
+    pub const ATTACK_ARC: f32 = 180.0;
+    /// A swing dashes to an enemy this close.
+    pub const LUNGE_RANGE: f32 = 6.0;
+    /// The dash ends this far from the enemy.
+    pub const LUNGE_STOP: f32 = 1.5;
+    pub const LUNGE_SPEED: f32 = 40.0;
     /// Max vertical distance between attacker and target for a hit to land.
     pub const ATTACK_VERTICAL_REACH: f32 = 2.0;
     /// Knockback velocity in m/s applied as an impulse. Crits multiply this by CritMultiplier.
     pub const KNOCKBACK: f32 = 6.0;
     pub const ATTACK_SPEED: f32 = 1.0;
-    pub const ATTACK_COOLDOWN_SECS: f32 = 0.42;
+    /// Server floor between swings. Shorter than a swing, so network jitter
+    /// does not reject honest hits.
+    pub const ATTACK_COOLDOWN_SECS: f32 = 0.25;
+    /// Enemies per player that may attack at the same time.
+    pub const MAX_ATTACKERS: usize = 2;
     pub const ENEMY_HEALTH: f32 = 500.0;
     pub const ENEMY_DETECTION_RANGE: f32 = 15.0;
     pub const ENEMY_ATTACK_RANGE: f32 = 2.0;
@@ -253,20 +286,23 @@ pub mod effect_types {
 /// Attack timing constants (at 1.0x speed)
 pub mod attack_timing {
     /// Base duration for punch animations (jab/cross)
-    pub const PUNCH_DURATION: f32 = 0.42;
-    /// Base duration for crit/hook animation (slower wind-up, bigger impact)
-    pub const HOOK_DURATION: f32 = 0.55;
+    pub const PUNCH_DURATION: f32 = 0.38;
+    /// Base duration for the finisher (bigger impact, longer recovery)
+    pub const HOOK_DURATION: f32 = 0.50;
 }
 
-/// When the hit happens in each attack animation (fraction of duration)
 pub mod hit_timing {
-    pub const PUNCH_HIT_FRACTION: f32 = 0.55;
-    pub const HOOK_HIT_FRACTION: f32 = 0.50;
+    /// Fraction of the swing at which the hit lands.
+    pub const HIT_FRACTION: f32 = 0.35;
+    /// Fraction of each source clip at which the fist connects.
+    pub const PUNCH_CONTACT: f32 = 0.55;
+    pub const HOOK_CONTACT: f32 = 0.50;
 }
 
 /// Per-action feedback configuration, computed by rules.
 #[derive(Debug, Clone, Default)]
 pub struct HitFeedback {
+    pub heavy: bool,
     pub hit_stop_duration: f32,
     pub shake_intensity: f32,
     pub flash_duration: f32,
@@ -279,7 +315,8 @@ impl HitFeedback {
     /// Standard melee hit feedback values.
     pub fn standard(heavy: bool) -> Self {
         Self {
-            hit_stop_duration: if heavy { 0.075 } else { 0.035 },
+            heavy,
+            hit_stop_duration: if heavy { 0.09 } else { 0.045 },
             shake_intensity: if heavy { 0.42 } else { 0.18 },
             flash_duration: if heavy { 0.15 } else { 0.08 },
             rumble_strong: if heavy { 0.65 } else { 0.35 },
@@ -346,11 +383,19 @@ mod tests {
 
     #[test]
     fn stop_after_three_waves() {
-        assert_eq!(next_wave(0), Some((1, 6)));
-        assert_eq!(next_wave(5), Some((1, 1)));
-        assert_eq!(next_wave(6), Some((2, 8)));
-        assert_eq!(next_wave(14), Some((3, 10)));
-        assert_eq!(next_wave(24), None);
+        assert_eq!(next_wave(0), Some((1, 8)));
+        assert_eq!(next_wave(7), Some((1, 1)));
+        assert_eq!(next_wave(8), Some((2, 14)));
+        assert_eq!(next_wave(22), Some((3, 18)));
+        assert_eq!(next_wave(KILL_GOAL), None);
+    }
+
+    #[test]
+    fn slam_needs_enough_fury_and_time() {
+        let charged = Fury { stacks: SLAM_FURY, remaining_micros: 2_500_000 };
+        assert!(can_slam(charged));
+        assert!(!can_slam(Fury { stacks: SLAM_FURY - 1, ..charged }));
+        assert!(!can_slam(Fury { remaining_micros: 500_000, ..charged }));
     }
 
     #[test]

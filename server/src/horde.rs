@@ -37,9 +37,10 @@ pub fn tick_horde(
     enemy_count: usize,
 ) {
     if world_id != 0 {
-        if enemy_count == 0 {
+        // Start the next wave before the last bodies drop, so the fight never stalls.
+        if enemy_count <= 2 {
             if let Some(player) = players.first() {
-                spawn_wave(ctx, player);
+                spawn_wave(ctx, player, enemy_count as u32);
             }
         }
         return;
@@ -142,9 +143,9 @@ pub fn spawn_enemy(
     let mut stats = enemy_defaults(enemy_type);
     if player.world_id != 0 {
         stats.health = match enemy_type {
-            enemy_types::FAST => 50.0,
-            enemy_types::BRUTE => 200.0,
-            _ => 75.0,
+            enemy_types::FAST => 25.0,
+            enemy_types::BRUTE => 125.0,
+            _ => 50.0,
         };
     }
 
@@ -155,7 +156,8 @@ pub fn spawn_enemy(
         x: player.x + angle.cos() * radius,
         y: defaults::ENEMY_SPAWN_Y,
         z: player.z + angle.sin() * radius,
-        rotation_y: 0.0,
+        // Face the player.
+        rotation_y: angle.cos().atan2(angle.sin()),
         velocity_x: 0.0,
         velocity_y: 0.0,
         velocity_z: 0.0,
@@ -170,17 +172,14 @@ pub fn spawn_enemy(
     });
 }
 
-fn spawn_wave(ctx: &spacetimedb::ReducerContext, player: &Player) {
-    if player.last_attack_time == 0 {
-        return;
-    }
-    let Some((wave, count)) = game_core::combat::next_wave(player.kills) else {
+fn spawn_wave(ctx: &spacetimedb::ReducerContext, player: &Player, alive: u32) {
+    let Some((wave, count)) = game_core::combat::next_wave(player.kills + alive) else {
         return;
     };
-    let spread = match wave {
-        1 => 1.0,
-        2 => 4.0,
-        _ => std::f32::consts::TAU,
+    let (spread, near) = match wave {
+        1 => (1.6, 5.0),
+        2 => (4.0, 8.0),
+        _ => (std::f32::consts::TAU, 8.0),
     };
     for i in 0..count {
         let kind = match (wave, i % 4) {
@@ -190,6 +189,6 @@ fn spawn_wave(ctx: &spacetimedb::ReducerContext, player: &Player) {
         };
         let offset = (i as f32 + 0.5) / count as f32 - 0.5;
         let angle = -std::f32::consts::FRAC_PI_2 - player.rotation_y + offset * spread;
-        spawn_enemy(ctx, player, kind, angle, 7.0 + (i % 3) as f32 * 1.5);
+        spawn_enemy(ctx, player, kind, angle, near + (i % 3) as f32 * 1.5);
     }
 }

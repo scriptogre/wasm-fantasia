@@ -8,18 +8,21 @@ use super::generated::ground_pound_hit_reducer::ground_pound_hit;
 use super::generated::landing_aoe_hit_reducer::landing_aoe_hit;
 use super::generated::spawn_enemies_reducer::spawn_enemies;
 use bevy::prelude::*;
+use game_client_models::Player;
 use game_client_models::combat::{
-    AttackIntent, GroundPoundImpact, LandingImpact, PlayerCombatant,
+    AttackIntent, AttackState, GroundPoundImpact, LandingImpact, PlayerCombatant,
 };
 
 /// Observer: when local player's attack connects, notify the server.
 pub fn send_attack_to_server(
     on: On<AttackIntent>,
-    players: Query<(), With<PlayerCombatant>>,
+    players: Query<(&Transform, &Player, &AttackState), With<PlayerCombatant>>,
     conn: Option<Res<SpacetimeDbConnection>>,
 ) {
     let Some(conn) = conn else { return };
-    if players.get(on.event().attacker).is_ok() {
+    if let Ok((transform, player, attack)) = players.get(on.event().attacker) {
+        // The dash outruns the 20 Hz relay. The server must judge the hit from here.
+        super::sync::send_position(&conn, transform, player, Some(attack));
         if let Err(e) = conn.conn.reducers.attack_hit() {
             warn!("Failed to send attack_hit: {:?}", e);
         }

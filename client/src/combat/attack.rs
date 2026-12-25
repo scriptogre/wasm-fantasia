@@ -2,8 +2,9 @@ use super::*;
 use crate::models::combat::{Stat, Stats};
 use crate::player::ControlScheme;
 use crate::player::control::{GroundPoundImpact, GroundPoundState, InputBuffer};
-use crate::scripting::{ActiveAbility, EntityBehaviors, ScriptRegistryRes};
-use bevy_enhanced_input::prelude::{Fire, Start};
+use crate::scripting::{EntityBehaviors, ScriptRegistryRes};
+use avian3d::prelude::LinearVelocity;
+use bevy_enhanced_input::prelude::Fire;
 use bevy_tnua::prelude::TnuaController;
 use game_core::combat::{HitFeedback, defaults, ground_pound};
 use game_core::runtime::types::Combatant as ScriptCombatant;
@@ -13,14 +14,13 @@ pub const VFX_RANGE: f32 = defaults::ATTACK_RANGE;
 pub const VFX_ARC_DEGREES: f32 = defaults::ATTACK_ARC;
 
 pub fn plugin(app: &mut App) {
-    app.add_observer(handle_attack)
-        .add_observer(handle_airborne_attack)
+    app.add_observer(buffer_attack)
         .add_observer(on_attack_hit)
         .add_observer(on_ground_pound_hit)
         .add_systems(Update, tick_fury.before(tick_attack_state))
         .add_systems(
             Update,
-            (tick_attack_state, process_buffered_attack)
+            (tick_attack_state, start_buffered_attack)
                 .chain()
                 .run_if(in_state(Screen::Gameplay)),
         );
@@ -35,77 +35,57 @@ fn tick_fury(time: Res<Time<Real>>, mut stats: Query<&mut Stats>) {
     }
 }
 
-/// Grounded melee attack — fires continuously while held (`Fire`).
-fn handle_attack(
-    on: On<Fire<Attack>>,
-    mut buffer: ResMut<InputBuffer>,
-    mut query: Query<(&mut AttackState, &TnuaController<ControlScheme>), With<PlayerCombatant>>,
-) {
-    let Ok((mut attack_state, controller)) = query.get_mut(on.context) else {
-        return;
-    };
-
-    let grounded = controller.basis_memory.standing_on_entity().is_some();
-    if !grounded {
-        return;
-    }
-
-    if !attack_state.is_attacking() {
-        buffer.attack = None;
-        attack_state.start_attack();
-    } else {
-        buffer.buffer_attack();
-    }
+/// `Fire` repeats while Attack is held, so holding and tapping both chain swings.
+fn buffer_attack(_: On<Fire<Attack>>, mut buffer: ResMut<InputBuffer>) {
+    buffer.buffer_attack();
 }
 
-/// Airborne attack → ground pound. Only triggers on fresh press (`Start`),
-/// so holding attack on the ground won't instantly ground pound when you jump.
-fn handle_airborne_attack(
-    on: On<Start<Attack>>,
-    mut commands: Commands,
-    query: Query<(&TnuaController<ControlScheme>, Has<GroundPoundState>), With<PlayerCombatant>>,
-) {
-    let Ok((controller, already_pounding)) = query.get(on.context) else {
-        return;
-    };
-
-    let grounded = controller.basis_memory.standing_on_entity().is_some();
-    if grounded || already_pounding {
-        return;
-    }
-
-    commands.entity(on.context).try_insert(GroundPoundState);
-}
-
-/// Execute buffered attack when possible
-fn process_buffered_attack(
+/// Pick an enemy, face it and swing. `movement` closes the distance.
+fn start_buffered_attack(
     mut buffer: ResMut<InputBuffer>,
-    mut query: Query<(&mut AttackState, &TnuaController<ControlScheme>), With<PlayerCombatant>>,
+    mut players: Query<
+        (&mut AttackState, &mut Transform, &TnuaController<ControlScheme>),
+        (With<PlayerCombatant>, Without<Enemy>, Without<GroundPoundState>),
+    >,
+    enemies: Query<(Entity, &Transform), LiveEnemy>,
 ) {
     if buffer.attack.is_none() {
         return;
     }
-
-    let Ok((mut attack_state, controller)) = query.single_mut() else {
+    let Ok((mut attack, mut transform, controller)) = players.single_mut() else {
         return;
     };
-
-    if controller.basis_memory.standing_on_entity().is_some() && !attack_state.is_attacking() {
-        buffer.attack = None;
-        attack_state.start_attack();
+    if attack.is_attacking() || controller.basis_memory.standing_on_entity().is_none() {
+        return;
     }
+    buffer.attack = None;
+    let target = targeting::pick_target(
+        transform.translation,
+        transform.forward().as_vec3(),
+        controller.basis.desired_motion,
+        enemies.iter().map(|(entity, tf)| (entity, tf.translation)),
+    );
+    if let Some((_, enemy)) = target.and_then(|entity| enemies.get(entity).ok()) {
+        let aim = enemy.translation.with_y(transform.translation.y);
+        transform.look_at(aim, Vec3::Y);
+    }
+    attack.start_attack(target);
 }
 
 /// Tick attack state timers and trigger hits based on time (not animation events).
 fn tick_attack_state(
     time: Res<Time>,
-    mut query: Query<(Entity, &mut AttackState, &Stats)>,
+    mut query: Query<(Entity, &mut AttackState, &Stats, &mut LinearVelocity)>,
     mut commands: Commands,
 ) {
-    for (attacker, mut state, stats) in &mut query {
+    for (attacker, mut state, stats, mut velocity) in &mut query {
         if state.is_attacking()
             && state.advance(time.delta_secs() * stats.get(&Stat::AttackSpeed).max(0.1))
         {
+            // Plant the feet, or the dash slides through the enemy.
+            if state.target.is_some() {
+                velocity.0 = Vec3::Y * velocity.y;
+            }
             commands.trigger(AttackIntent { attacker });
         }
     }
@@ -167,15 +147,15 @@ type Attacker<'a> = (
     &'a Transform,
     &'a Health,
     &'a mut Stats,
+    &'a AttackState,
     Option<&'a EntityBehaviors>,
-    Option<&'a ActiveAbility>,
 );
 type Target<'a> = (Entity, &'a Transform, &'a Health);
 
 fn on_attack_hit(
     trigger: On<AttackIntent>,
     mut players: Query<Attacker, With<PlayerCombatant>>,
-    enemies: Query<Target, With<Enemy>>,
+    enemies: Query<Target, LiveEnemy>,
     registry: Res<ScriptRegistryRes>,
     mut commands: Commands,
 ) {
@@ -187,7 +167,7 @@ fn on_attack_hit(
 fn on_ground_pound_hit(
     trigger: On<GroundPoundImpact>,
     mut players: Query<Attacker, With<PlayerCombatant>>,
-    enemies: Query<Target, With<Enemy>>,
+    enemies: Query<Target, LiveEnemy>,
     registry: Res<ScriptRegistryRes>,
     mut commands: Commands,
 ) {
@@ -205,11 +185,11 @@ fn on_ground_pound_hit(
 fn predict_attack(
     player: bevy::ecs::query::QueryItem<'_, '_, Attacker<'_>>,
     impact: Option<Vec3>,
-    enemies: &Query<Target, With<Enemy>>,
+    enemies: &Query<Target, LiveEnemy>,
     registry: &ScriptRegistryRes,
     commands: &mut Commands,
 ) {
-    let (attacker, transform, health, mut stats, behaviors, active) = player;
+    let (attacker, transform, health, mut stats, attack, behaviors) = player;
     let mut source = build_combatant(attacker, transform, health, Some(&stats));
     let (ability, launch) = if let Some(pos) = impact {
         source.pos_x = pos.x;
@@ -219,11 +199,13 @@ fn predict_attack(
         source.attack_arc = 360.0;
         ("ground_pound", ground_pound::LAUNCH)
     } else {
-        (active.map_or("melee_attack", |a| a.0.as_str()), 0.0)
+        let swing = game_core::combat::choose_swing(attack.get_animation().attack_id());
+        source.attack_range *= swing.reach;
+        (swing.ability, swing.launch)
     };
     let origin = impact.unwrap_or(transform.translation);
     let forward = transform.forward().xz().normalize_or_zero();
-    let powered = impact.is_some() && source.fury_stacks >= game_core::combat::SLAM_FURY;
+    let powered = ability != "melee_attack";
     let targets = enemies
         .iter()
         .filter(|(_, tf, hp)| {
@@ -236,7 +218,13 @@ fn predict_attack(
     let result =
         match registry
             .0
-            .resolve_attack(ability, source, targets, behaviors, rand::random())
+            .resolve_attack(
+                ability,
+                source,
+                targets,
+                behaviors,
+                game_core::rng::roll_attack(attack.attack_count),
+            )
         {
             Ok(result) => result,
             Err(e) => {
@@ -294,11 +282,13 @@ mod tests {
             .insert_resource(Time::<Real>::default())
             .add_observer(on_attack_hit)
             .add_systems(Update, tick_fury);
+        let mut jab = AttackState::default();
+        jab.start_attack(None);
         let attacker = app
             .world_mut()
             .spawn((
                 PlayerCombatant,
-                AttackState::default(),
+                jab,
                 Transform::default(),
                 Health::new(100.0),
                 Stats::new().with(Stat::AttackSpeed, 1.5),

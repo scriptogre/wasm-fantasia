@@ -99,7 +99,9 @@ fn resolve_attack(ctx: &ReducerContext, impact: Option<Impact>) {
             return;
         }
         player.last_attack_time = now;
-        ("melee_attack", 0.0)
+        let swing = combat::choose_swing(player.attack_animation);
+        source.attack_range *= swing.reach;
+        (swing.ability, swing.launch)
     };
 
     let origin = Vec2::new(source.pos_x, source.pos_z);
@@ -126,7 +128,7 @@ fn resolve_attack(ctx: &ReducerContext, impact: Option<Impact>) {
         })
         .collect();
 
-    let roll = game_core::rng::deterministic_random_u64(now, u64::from(world_id));
+    let roll = game_core::rng::roll_attack(player.attack_sequence);
     let result = scripting::run_ability(ability, source, targets, roll);
     if let Some(next) = result.fury {
         save_fury(ctx, &player, next, now);
@@ -157,6 +159,10 @@ fn resolve_attack(ctx: &ReducerContext, impact: Option<Impact>) {
             }
             continue;
         }
+        // A landed hit interrupts the enemy and restarts its attack cooldown.
+        enemy.animation_state = combat::EnemyBehaviorKind::IDLE;
+        enemy.state_start_time = now;
+        enemy.last_attack_time = now;
         if hit.knockback > 0.0 {
             let radial = (Vec2::new(enemy.x, enemy.z) - origin).normalize_or(forward);
             let impulse =

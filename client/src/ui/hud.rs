@@ -6,7 +6,8 @@ use crate::networking::ServerEntityMap;
 use crate::ui::colors::{ALERT, AMBER, INK, PAPER};
 use crate::ui::fonts::SEMIBOLD;
 use crate::ui::size::{EDGE, HEALTH_BAR_HEIGHT, HEALTH_BAR_WIDTH};
-use game_core::combat::{KILL_GOAL, SLAM_FURY, next_wave};
+use crate::player::touch::TouchControls;
+use game_core::combat::{KILL_GOAL, SLAM_FURY, can_slam, next_wave};
 
 // ── Components ──────────────────────────────────────────────────────
 
@@ -23,7 +24,7 @@ struct Objective;
 struct Combo;
 
 #[derive(Component)]
-struct ComboTimer;
+struct FuryFill;
 
 /// Below this fraction the bar turns red
 const LOW_HEALTH: f32 = 0.3;
@@ -83,12 +84,12 @@ fn spawn_hud(mut commands: Commands, mode: Res<GameMode>) {
             (
                 Node {
                     width: Val::Px(HEALTH_BAR_WIDTH),
-                    height: Val::Px(3.0),
+                    height: Val::Px(6.0),
                     ..default()
                 },
                 BackgroundColor(INK.with_alpha(0.2)),
                 children![(
-                    ComboTimer,
+                    FuryFill,
                     Node {
                         width: Val::ZERO,
                         height: Val::Percent(100.0),
@@ -171,33 +172,34 @@ fn tick_combo(
     player: Single<(&Stats, &crate::combat::AttackState), With<Player>>,
     mut objective: Single<&mut Text, With<Objective>>,
     mut combo: Single<(&mut Text, &mut TextColor), (With<Combo>, Without<Objective>)>,
-    mut timer: Single<&mut Node, With<ComboTimer>>,
-    mut previous: Local<Option<(u32, i64, bool)>>,
+    mut fill: Single<&mut Node, With<FuryFill>>,
+    touch: Res<TouchControls>,
+    mut previous: Local<Option<(u32, i64, bool, bool, bool)>>,
 ) {
     let kills = entities.local_kills;
-    let fury = player.0.fury;
+    let stacks = player.0.fury.stacks;
     let ready = *mode == GameMode::Singleplayer && kills == 0 && player.1.attack_count == 0;
-    let duration = game_core::fury::on_hit(0, false).remaining_micros;
-    timer.width = Val::Percent(100.0 * fury.remaining_micros as f32 / duration as f32);
-    if *previous == Some((kills, fury.stacks, ready)) && !objective.is_added() {
+    let slam = can_slam(player.0.fury);
+    let current = Some((kills, stacks, ready, slam, touch.enabled));
+    if *previous == current && !objective.is_added() {
         return;
     }
-    *previous = Some((kills, fury.stacks, ready));
+    *previous = current;
+    fill.width = Val::Percent((100.0 * stacks as f32 / SLAM_FURY as f32).min(100.0));
     objective.0 = if *mode == GameMode::Singleplayer {
         let wave = next_wave(kills).map_or(3, |(wave, _)| wave);
         format!("Wave {wave} / 3     {kills} / {KILL_GOAL} kills")
     } else {
         format!("{kills} kills")
     };
-    let stacks = fury.stacks;
-    combo.1.0 = if stacks >= SLAM_FURY { AMBER } else { INK };
+    combo.1.0 = if slam { AMBER } else { INK };
     combo.0.0 = if ready {
         "Hold Attack to start".into()
-    } else if stacks >= SLAM_FURY {
-        format!("{stacks} Fury   SLAM ×2   Jump + Attack")
-    } else if stacks > 0 {
-        format!("{stacks} / {SLAM_FURY} Fury   Keep hitting")
+    } else if slam && touch.enabled {
+        "Tap SLAM".into()
+    } else if slam {
+        "SLAM: press Jump".into()
     } else {
-        format!("Hold Attack to build {SLAM_FURY} Fury")
+        format!("Fury {} / {SLAM_FURY}", stacks.min(SLAM_FURY))
     };
 }

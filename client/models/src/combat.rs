@@ -46,6 +46,8 @@ impl Default for Health {
 #[reflect(Component)]
 pub struct AttackState {
     pub attack_count: u32,
+    /// Enemy this swing dashes to.
+    pub target: Option<Entity>,
     remaining: f32,
 }
 
@@ -79,16 +81,31 @@ impl AttackState {
     }
 
     pub fn in_windup(&self) -> bool {
-        let fraction = if self.get_animation() == crate::Animation::MeleeHook {
-            hit_timing::HOOK_HIT_FRACTION
-        } else {
-            hit_timing::PUNCH_HIT_FRACTION
-        };
-        self.is_attacking() && self.progress() < fraction
+        self.is_attacking() && self.progress() < hit_timing::HIT_FRACTION
     }
 
-    pub fn start_attack(&mut self) {
+    /// Swing time left before the hit lands.
+    pub fn time_to_hit(&self) -> f32 {
+        (self.remaining - self.get_duration() * (1.0 - hit_timing::HIT_FRACTION)).max(0.0)
+    }
+
+    /// Clip speed that puts the fist on the enemy at the hit, then relaxes.
+    pub fn clip_rate(&self) -> f32 {
+        let contact = if self.get_animation() == crate::Animation::MeleeHook {
+            hit_timing::HOOK_CONTACT
+        } else {
+            hit_timing::PUNCH_CONTACT
+        };
+        if self.in_windup() {
+            contact / hit_timing::HIT_FRACTION
+        } else {
+            (1.0 - contact) / (1.0 - hit_timing::HIT_FRACTION)
+        }
+    }
+
+    pub fn start_attack(&mut self, target: Option<Entity>) {
         self.attack_count += 1;
+        self.target = target;
         self.remaining = self.get_duration();
     }
 
@@ -109,14 +126,14 @@ mod tests {
     fn land_one_hit_per_swing_even_on_a_slow_frame() {
         let mut state = AttackState::default();
         for animation in [PunchJab, PunchCross, MeleeHook, PunchJab] {
-            state.start_attack();
+            state.start_attack(None);
             assert_eq!(state.get_animation(), animation);
             assert!(!state.advance(0.05));
             assert!(state.advance(0.25));
             assert!(!state.advance(0.5));
             assert!(!state.is_attacking());
         }
-        state.start_attack();
+        state.start_attack(None);
         assert!(state.advance(1.0));
     }
 }
@@ -135,6 +152,29 @@ pub struct PlayerCombatant;
 #[derive(Component, Reflect, Debug, Clone, Default)]
 #[reflect(Component)]
 pub struct Enemy;
+
+/// A body thrown by a killing blow. Prediction adds it before the server
+/// answers. If the server disagrees, the enemy stands up again.
+#[derive(Component, Debug)]
+pub struct Dying {
+    pub velocity: Vec3,
+    pub elapsed: f32,
+    pub confirmed: bool,
+}
+
+impl Dying {
+    pub fn launch(force: Vec3, confirmed: bool) -> Self {
+        let planar = (Vec3::new(force.x, 0.0, force.z) * 1.6).clamp_length_max(16.0);
+        Self {
+            velocity: planar + Vec3::Y * (force.y + 5.0),
+            elapsed: 0.0,
+            confirmed,
+        }
+    }
+}
+
+/// Enemies that can still be targeted and hit.
+pub type LiveEnemy = (With<Enemy>, Without<Dying>);
 
 /// Enemy variant type — determines visual scale and movement speed.
 #[derive(Component, Default, Clone, Copy, PartialEq, Eq, Reflect, Debug)]

@@ -14,7 +14,9 @@ use super::generated::enemy_type::Enemy as ServerEnemy;
 use super::generated::player_table::PlayerTableAccess;
 use super::generated::player_type::Player as ServerPlayer;
 use game_client_models::Player as LocalPlayer;
-use game_client_models::combat::{Combatant, Enemy, EnemyBehavior, EnemyType, Health, Stat, Stats};
+use game_client_models::combat::{
+    Combatant, Dying, Enemy, EnemyBehavior, EnemyType, Health, Stat, Stats,
+};
 use game_client_models::player::RemotePlayer;
 
 // =============================================================================
@@ -237,6 +239,7 @@ pub(super) fn drain_db_events(
         (&mut WorldEntity, &mut Health, &mut RemotePlayerState),
         (With<RemotePlayer>, Without<LocalPlayer>, Without<Enemy>),
     >,
+    mut bodies: Query<&mut Dying>,
     mut commands: Commands,
 ) {
     let mut events = {
@@ -246,8 +249,10 @@ pub(super) fn drain_db_events(
 
     // Seed from existing subscription data when re-entering gameplay
     // after a keep-alive disconnect (entities despawned but connection alive).
-    if events.is_empty() && !entity_map.synced && conn.conn.try_identity().is_some() {
+    // The cache already contains the queued changes, so the seed replaces them.
+    if !entity_map.synced && conn.conn.try_identity().is_some() {
         entity_map.synced = true;
+        events.clear();
         for effect in conn.conn.db.active_effect().iter() {
             if effect.effect_type == game_core::combat::effect_types::STACKING_DAMAGE {
                 events.push(DbEvent::FuryUpdate { owner: effect.owner, stacks: effect.magnitude as i64, duration: effect.duration });
@@ -364,7 +369,13 @@ pub(super) fn drain_db_events(
             }
             DbEvent::EnemyDelete { id } => {
                 if let Some(entity) = entity_map.enemies.remove(&id) {
-                    commands.entity(entity).despawn();
+                    if let Ok(mut body) = bodies.get_mut(entity) {
+                        body.confirmed = true;
+                    } else {
+                        commands
+                            .entity(entity)
+                            .try_insert(Dying::launch(Vec3::ZERO, true));
+                    }
                 }
             }
             DbEvent::FuryUpdate { owner, stacks, duration } => {

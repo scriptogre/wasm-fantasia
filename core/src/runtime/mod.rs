@@ -928,9 +928,10 @@ mod tests {
     }
 
     #[test]
-    fn double_slam_damage_at_six_fury() {
+    fn double_slam_damage_when_charged() {
+        use crate::combat::SLAM_FURY;
         let registry = Arc::new(ScriptRegistry::build_builtin());
-        for (stacks, damage) in [(5, 40.0), (6, 80.0)] {
+        for (stacks, damage) in [(SLAM_FURY - 1, 40.0), (SLAM_FURY, 80.0)] {
             let source = Combatant { fury_stacks: stacks, ..test_combatant(1) };
             let (intents, _) = registry.get("ground_pound").unwrap()
                 .call_ability_with_behaviors(

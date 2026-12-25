@@ -2,9 +2,9 @@ use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
-use crate::combat::{DamageDealt, Died};
-use crate::combat::{Enemy, Health};
-use crate::models::SceneCamera;
+use crate::combat::{DamageDealt, Died, HitLanded};
+use crate::combat::{Enemy, Health, LiveEnemy};
+use crate::models::{GameMode, SceneCamera};
 use crate::networking::CombatEvent;
 use crate::ui::colors::{AMBER, NEUTRAL100, VOID};
 
@@ -13,7 +13,8 @@ use crate::ui::colors::{AMBER, NEUTRAL100, VOID};
 pub struct MeshHeight(pub f32);
 
 pub fn plugin(app: &mut App) {
-    app.add_observer(on_server_damage_number)
+    app.add_observer(on_predicted_damage_number)
+        .add_observer(on_server_damage_number)
         .add_observer(on_enemy_damaged)
         .add_observer(on_enemy_death)
         .add_systems(Startup, setup_glyph_cache)
@@ -94,15 +95,30 @@ fn setup_glyph_cache(mut commands: Commands) {
     }
 }
 
-/// Spawns floating damage numbers from **server-confirmed** [`CombatEvent`].
-///
-/// Client-predicted effects (sound, flash, hit stop) remain on
-/// [`HitLanded`](crate::combat::HitLanded) for responsiveness.
-fn on_server_damage_number(on: On<CombatEvent>, mut commands: Commands) {
-    let event = on.event();
-    let world_pos = Vec3::new(event.x, event.y, event.z);
-    let damage = event.damage as i32;
-    let is_crit = event.is_crit;
+/// Solo numbers appear with the hit. Prediction shares the server's roll.
+fn on_predicted_damage_number(
+    on: On<HitLanded>,
+    mode: Res<GameMode>,
+    targets: Query<&Transform>,
+    mut commands: Commands,
+) {
+    if *mode == GameMode::Singleplayer
+        && let Ok(target) = targets.get(on.target)
+    {
+        spawn_damage_number(&mut commands, target.translation, on.damage, on.is_crit);
+    }
+}
+
+/// Multiplayer numbers include other players' hits, so they come from the server.
+fn on_server_damage_number(on: On<CombatEvent>, mode: Res<GameMode>, mut commands: Commands) {
+    if *mode != GameMode::Singleplayer {
+        let position = Vec3::new(on.x, on.y, on.z);
+        spawn_damage_number(&mut commands, position, on.damage, on.is_crit);
+    }
+}
+
+fn spawn_damage_number(commands: &mut Commands, world_pos: Vec3, damage: f32, is_crit: bool) {
+    let damage = damage as i32;
 
     let mut rng = rand::rng();
     let offset = Vec2::new(
@@ -296,7 +312,7 @@ fn tick_enemy_health_bars(
     time: Res<Time>,
     mut commands: Commands,
     camera: Query<(&Camera, &GlobalTransform), With<SceneCamera>>,
-    enemies: Query<(&GlobalTransform, &Health, Option<&MeshHeight>), With<Enemy>>,
+    enemies: Query<(&GlobalTransform, &Health, Option<&MeshHeight>), LiveEnemy>,
     mut health_bars: Query<(
         Entity,
         &mut EnemyHealthBar,

@@ -1,7 +1,8 @@
 use bevy::{input::InputSystems, prelude::*, window::PrimaryWindow};
 use bevy_enhanced_input::prelude::*;
 
-use crate::models::{Attack, Jump, Navigate, PlayerCtx, SceneCamera, Screen};
+use crate::models::combat::Stats;
+use crate::models::{Attack, Jump, Navigate, Player, PlayerCtx, SceneCamera, Screen};
 use crate::ui::{Modal, NewModal, colors, fonts, size};
 
 #[derive(Resource, Default)]
@@ -24,8 +25,16 @@ enum TouchButton {
 #[derive(Component)]
 struct TouchKnob;
 
+/// Text on the Jump button, which turns into Slam
+#[derive(Component)]
+struct JumpCaption;
+
 /// Knob offset in px at full stick deflection
 const KNOB_TRAVEL: f32 = 36.0;
+/// Thumb travel in px for full speed
+const STICK_TRAVEL: f32 = 32.0;
+/// A held thumb wobbles. Turn the camera only after a real drag
+const LOOK_DEADZONE: f32 = 24.0;
 /// Dark glass so controls read on any background without hiding it
 const IDLE: Color = Color::oklcha(0.30, 0.015, 85.0, 0.35);
 const PRESSED: Color = Color::oklcha(0.905, 0.025, 92.0, 0.35);
@@ -37,6 +46,10 @@ pub fn plugin(app: &mut App) {
     let enabled = web_sys::window().is_some_and(|window| window.navigator().max_touch_points() > 0);
     app.insert_resource(TouchControls { enabled })
         .add_systems(OnEnter(Screen::Gameplay), spawn_controls)
+        .add_systems(
+            Update,
+            show_slam_ready.run_if(in_state(Screen::Gameplay)),
+        )
         .add_systems(
             PreUpdate,
             touch_input
@@ -124,7 +137,7 @@ fn spawn_controls(mut commands: Commands) {
                 Node {
                     right: px(edge),
                     bottom: px(edge + 8.0),
-                    ..circle(84.0)
+                    ..circle(104.0)
                 },
                 BackgroundColor(IDLE),
                 BorderColor::all(colors::INK.with_alpha(0.8)),
@@ -134,14 +147,14 @@ fn spawn_controls(mut commands: Commands) {
             (
                 TouchButton::Jump,
                 Node {
-                    right: px(edge + 100.0),
-                    bottom: px(edge + 80.0),
-                    ..circle(60.0)
+                    right: px(edge + 116.0),
+                    bottom: px(edge + 72.0),
+                    ..circle(80.0)
                 },
                 BackgroundColor(IDLE),
                 BorderColor::all(rim),
                 Pickable::IGNORE,
-                children![caption("Jump")],
+                children![(JumpCaption, caption("Jump"))],
             ),
             (
                 TouchButton::Pause,
@@ -161,6 +174,35 @@ fn spawn_controls(mut commands: Commands) {
     ));
 }
 
+/// Pulse the Jump button in amber while it will Slam.
+fn show_slam_ready(
+    time: Res<Time<Real>>,
+    player: Single<&Stats, With<Player>>,
+    mut caption: Single<&mut Text, With<JumpCaption>>,
+    mut buttons: Query<(&TouchButton, &mut BackgroundColor, &mut UiTransform)>,
+) {
+    let ready = game_core::combat::can_slam(player.fury);
+    let label = if ready { "SLAM" } else { "Jump" };
+    if caption.0 != label {
+        caption.0 = label.into();
+    }
+    for (button, mut color, mut transform) in &mut buttons {
+        if !matches!(button, TouchButton::Jump) {
+            continue;
+        }
+        let pulse = if ready {
+            color.0 = colors::AMBER.with_alpha(0.6);
+            1.08 + 0.08 * (time.elapsed_secs() * 9.0).sin()
+        } else {
+            1.0
+        };
+        if transform.scale.x != pulse {
+            transform.scale = Vec2::splat(pulse);
+        }
+    }
+}
+
+/// The left side moves and the right side attacks, so no touch misses.
 fn touch_input(
     touches: Res<Touches>,
     mut controls: ResMut<TouchControls>,
@@ -229,23 +271,34 @@ fn touch_input(
         let quick_taps = touches
             .iter_just_pressed()
             .filter(|touch| touches.just_released(touch.id()));
+        let ui_scale = buttons
+            .iter()
+            .next()
+            .map_or(1.0, |(_, node, ..)| node.inverse_scale_factor());
         for touch in touches.iter().chain(quick_taps) {
             let start = touch.start_position() * pointer_scale;
-            let button = buttons.iter().find_map(|(button, node, transform, _)| {
-                node.contains_point(*transform, start)
-                    .then_some((*button, node.inverse_scale_factor()))
+            let drag = (touch.position() - touch.start_position()) * pointer_scale * ui_scale;
+            let pressed = buttons.iter().find_map(|(button, node, transform, _)| {
+                node.contains_point(*transform, start).then_some(*button)
             });
-            match button {
-                Some((TouchButton::Move, scale)) => {
-                    let delta =
-                        (touch.position() - touch.start_position()) * pointer_scale * scale / 48.0;
-                    movement = Vec2::new(delta.x, -delta.y).clamp_length_max(1.0);
+            let side = if start.x < window.physical_width() as f32 * 0.45 {
+                TouchButton::Move
+            } else {
+                TouchButton::Attack
+            };
+            match pressed.unwrap_or(side) {
+                TouchButton::Move => {
+                    let stick = drag / STICK_TRAVEL;
+                    movement = Vec2::new(stick.x, -stick.y).clamp_length_max(1.0);
                 }
-                Some((TouchButton::Attack, _)) => attack = true,
-                Some((TouchButton::Jump, _)) => jump = true,
-                Some((TouchButton::Pause, _)) => pause |= touches.just_pressed(touch.id()),
-                None if start.x > window.physical_width() as f32 * 0.45 => look += touch.delta(),
-                _ => {}
+                TouchButton::Attack => {
+                    attack = true;
+                    if drag.length() > LOOK_DEADZONE {
+                        look += touch.delta();
+                    }
+                }
+                TouchButton::Jump => jump = true,
+                TouchButton::Pause => pause |= touches.just_pressed(touch.id()),
             }
         }
     }

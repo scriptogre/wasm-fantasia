@@ -236,7 +236,7 @@ pub fn animating(
                     })
                     .unwrap_or(attack.get_duration());
                 let speed =
-                    duration / attack.get_duration() * speed_mult;
+                    duration / attack.get_duration() * speed_mult * attack.clip_rate();
                 if attack.attack_count != attack_anim.last_attack_count {
                     attack_anim.last_attack_count = attack.attack_count;
                     transitions

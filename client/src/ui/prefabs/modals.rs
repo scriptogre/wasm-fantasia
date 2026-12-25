@@ -20,19 +20,18 @@ pub fn settings_modal() -> impl Bundle {
 const DESKTOP_CONTROLS: &[(&str, &str)] = &[
     ("Move", "W A S D"),
     ("Look", "Mouse"),
-    ("Attack", "Left click"),
+    ("Attack", "Hold left click"),
     ("Jump", "Space"),
-    ("Slam", "Jump, then attack"),
+    ("Slam", "Space at 10 Fury"),
     ("Sprint", "Shift"),
     ("Pause", "Esc"),
 ];
 
 const TOUCH_CONTROLS: &[(&str, &str)] = &[
-    ("Move", "Left stick"),
-    ("Look", "Drag the right side"),
-    ("Attack", "Hold Attack"),
-    ("Jump", "Jump"),
-    ("Slam", "Jump, then Attack"),
+    ("Move", "Drag the left side"),
+    ("Attack", "Hold the right side"),
+    ("Look", "Drag while you hold"),
+    ("Slam", "Tap Slam when it glows"),
 ];
 
 /// Pause menu. Controls help lives here instead of on the HUD.

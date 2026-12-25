@@ -1,8 +1,10 @@
 use super::*;
+use crate::combat::{Enemy, LiveEnemy};
 
 pub const IDLE_TO_RUN_TRESHOLD: f32 = 0.01;
 pub const JUMP_HEIGHT: f32 = 2.0;
-const BUFFER_DURATION: f32 = 0.12;
+/// Long enough that a tap anywhere in a swing queues the next one.
+const BUFFER_DURATION: f32 = 0.35;
 
 pub use crate::combat::{GroundPoundImpact, LandingImpact};
 
@@ -66,7 +68,7 @@ pub fn plugin(app: &mut App) {
                 .run_if(in_state(Screen::Gameplay)),
         )
         .add_systems(OnExit(Screen::Gameplay), reset_controls)
-        .add_observer(on_jump)
+        .add_observer(buffer_jump)
         .add_observer(sprint_start)
         .add_observer(sprint_end)
         .add_observer(crouch_in)
@@ -100,13 +102,20 @@ fn movement(
     crouch: Query<&Action<Crouch>>,
     camera: Query<&Transform, With<SceneCamera>>,
     jump_state: Res<JumpState>,
-    mut players: Query<(
-        &mut Player,
-        &mut TnuaController<ControlScheme>,
-        &AttackState,
-        Has<GroundPoundState>,
-        Has<Sprinting>,
-    )>,
+    enemies: Query<&Transform, LiveEnemy>,
+    mut players: Query<
+        (
+            &mut Player,
+            &mut TnuaController<ControlScheme>,
+            &mut LinearVelocity,
+            &Transform,
+            &AttackState,
+            &Stats,
+            Has<GroundPoundState>,
+            Has<Sprinting>,
+        ),
+        Without<Enemy>,
+    >,
 ) {
     let input = navigate.single().map(|action| **action).unwrap_or_default();
     let crouching = crouch.single().is_ok_and(|action| **action);
@@ -115,7 +124,17 @@ fn movement(
         .map(|camera| camera.movement_direction(input))
         .unwrap_or_default();
 
-    for (mut player, mut controller, attack, pounding, sprinting) in &mut players {
+    for (
+        mut player,
+        mut controller,
+        mut velocity,
+        transform,
+        attack,
+        stats,
+        pounding,
+        sprinting,
+    ) in &mut players
+    {
         let speed_factor = if crouching {
             cfg.player.movement.crouch_factor
         } else if sprinting && !attack.is_attacking() {
@@ -124,19 +143,26 @@ fn movement(
             1.0
         };
         player.speed = cfg.player.movement.speed * speed_factor;
-        let attack_factor = if attack.in_windup() { 0.55 } else { 1.0 };
+        let target = attack
+            .target
+            .filter(|_| attack.in_windup() && !pounding)
+            .and_then(|entity| enemies.get(entity).ok());
         controller.initiate_action_feeding();
-        controller.basis = TnuaBuiltinWalk {
-            desired_motion: if pounding {
-                Vec3::ZERO
-            } else {
-                direction * player.speed * attack_factor
-            },
-            desired_forward: if attack.in_windup() {
-                None
-            } else {
-                Dir3::new(direction).ok()
-            },
+        controller.basis = if let Some(enemy) = target {
+            let gap = (enemy.translation - transform.translation).with_y(0.0);
+            let time_left = attack.time_to_hit() / stats.get(&Stat::AttackSpeed).max(0.1);
+            let dash = plan_dash(gap, time_left);
+            // Tnua accelerates too slowly for a dash this short.
+            velocity.0 = dash.with_y(velocity.y);
+            TnuaBuiltinWalk {
+                desired_motion: dash,
+                desired_forward: Dir3::new(gap).ok(),
+            }
+        } else {
+            TnuaBuiltinWalk {
+                desired_motion: direction * player.speed,
+                desired_forward: Dir3::new(direction).ok(),
+            }
         };
         if jump_state.active {
             controller.action(ControlScheme::Jump(TnuaBuiltinJump {
@@ -150,37 +176,28 @@ fn movement(
     }
 }
 
-fn on_jump(
-    on: On<Start<Jump>>,
-    mut commands: Commands,
-    mut buffer: ResMut<InputBuffer>,
-    mut jump: ResMut<JumpState>,
-    query: Query<(&TnuaController<ControlScheme>, &Transform), With<Player>>,
-) {
-    let Ok((controller, transform)) = query.get(on.context) else {
-        return;
-    };
-    if controller.basis_memory.standing_on_entity().is_none() {
-        buffer.jump = Some(BUFFER_DURATION);
-        return;
-    }
-    jump.active = true;
-    commands.trigger(JumpLaunched {
-        height: JUMP_HEIGHT,
-        position: transform.translation,
-    });
+/// Velocity that reaches striking distance as the hit lands.
+fn plan_dash(gap: Vec3, time_left: f32) -> Vec3 {
+    let distance = (gap.length() - defaults::LUNGE_STOP).max(0.0);
+    let speed = (distance / time_left.max(0.001)).min(defaults::LUNGE_SPEED);
+    gap.normalize_or_zero() * speed
 }
 
+fn buffer_jump(_: On<Start<Jump>>, mut buffer: ResMut<InputBuffer>) {
+    buffer.jump = Some(BUFFER_DURATION);
+}
+
+/// Leap. With full Fury the leap becomes a Slam.
 fn process_buffered_jump(
     mut buffer: ResMut<InputBuffer>,
     mut jump: ResMut<JumpState>,
     mut commands: Commands,
-    query: Query<(&Transform, &TnuaController<ControlScheme>), With<Player>>,
+    query: Query<(Entity, &Transform, &TnuaController<ControlScheme>, &Stats), With<Player>>,
 ) {
     if buffer.jump.is_none() {
         return;
     }
-    let Ok((transform, controller)) = query.single() else {
+    let Ok((entity, transform, controller, stats)) = query.single() else {
         return;
     };
     if controller.basis_memory.standing_on_entity().is_none() {
@@ -188,6 +205,9 @@ fn process_buffered_jump(
     }
     buffer.jump = None;
     jump.active = true;
+    if game_core::combat::can_slam(stats.fury) {
+        commands.entity(entity).insert(GroundPoundState);
+    }
     commands.trigger(JumpLaunched {
         height: JUMP_HEIGHT,
         position: transform.translation,
@@ -235,11 +255,40 @@ fn detect_landing(
     }
 }
 
+/// Dive once the leap reaches its top.
 fn tick_ground_pound(
-    mut query: Query<&mut LinearVelocity, (With<Player>, With<GroundPoundState>)>,
+    mut query: Query<
+        (&mut LinearVelocity, &AirborneTracker),
+        (With<Player>, With<GroundPoundState>),
+    >,
 ) {
-    for mut velocity in &mut query {
-        velocity.0 = Vec3::new(0.0, -25.0, 0.0);
+    for (mut velocity, tracker) in &mut query {
+        if tracker.was_airborne && velocity.y < 1.0 {
+            velocity.0 = Vec3::new(0.0, -25.0, 0.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dash_arrives_with_the_hit() {
+        let gap = Vec3::X * 4.5;
+        let travelled = plan_dash(gap, 0.15) * 0.15;
+        assert!((gap.length() - travelled.length() - defaults::LUNGE_STOP).abs() < 0.001);
+        assert_eq!(plan_dash(Vec3::X, 0.15), Vec3::ZERO);
+        assert!(plan_dash(gap, 0.0).length() <= defaults::LUNGE_SPEED + 0.001);
+    }
+
+    #[test]
+    fn fastest_dash_still_reaches_the_furthest_target() {
+        use game_core::combat::{attack_timing::PUNCH_DURATION, hit_timing::HIT_FRACTION};
+        let fastest = 1.0 + game_core::fury::bonus_percent(i64::MAX) as f32 / 100.0;
+        let windup = PUNCH_DURATION * HIT_FRACTION / fastest;
+        let reach = windup * defaults::LUNGE_SPEED + defaults::ATTACK_RANGE;
+        assert!(reach >= defaults::LUNGE_RANGE, "{reach}");
     }
 }
 

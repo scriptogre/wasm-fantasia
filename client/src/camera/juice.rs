@@ -4,7 +4,32 @@ use crate::models::{Player, SceneCamera, Screen, Settings};
 use crate::player::control::Sprinting;
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Update, dynamic_fov.run_if(in_state(Screen::Gameplay)));
+    app.add_systems(Update, dynamic_fov.run_if(in_state(Screen::Gameplay)))
+        .add_systems(
+            PostUpdate,
+            ease_camera_follow
+                .after(bevy_third_person_camera::CameraSyncSet)
+                .before(bevy::transform::TransformSystems::Propagate)
+                .run_if(in_state(Screen::Gameplay)),
+        );
+}
+
+/// The camera glides after a dash instead of jerking with it.
+fn ease_camera_follow(
+    time: Res<Time>,
+    mut eased: Local<Vec3>,
+    player: Query<&Transform, (With<Player>, Without<SceneCamera>)>,
+    mut camera: Query<&mut Transform, With<SceneCamera>>,
+) {
+    let (Ok(player), Ok(mut camera)) = (player.single(), camera.single_mut()) else {
+        return;
+    };
+    if eased.distance(player.translation) > 10.0 {
+        *eased = player.translation;
+    }
+    let follow = 1.0 - (-14.0 * time.delta_secs()).exp();
+    *eased = eased.lerp(player.translation, follow);
+    camera.translation += *eased - player.translation;
 }
 
 fn dynamic_fov(

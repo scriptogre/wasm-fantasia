@@ -20,10 +20,6 @@ pub struct ScriptRegistryRes(pub Arc<ScriptRegistry>);
 #[derive(Component, Clone, Debug, Default)]
 pub struct EntityBehaviors(pub Vec<String>);
 
-/// Which ability script this entity uses (e.g. `"melee_attack"`).
-#[derive(Component, Clone, Debug)]
-pub struct ActiveAbility(pub String);
-
 #[cfg(feature = "dev")]
 mod hot_reload {
     use super::*;

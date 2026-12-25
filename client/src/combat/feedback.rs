@@ -4,7 +4,7 @@ use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
-use crate::combat::HitLanded;
+use crate::combat::{Health, HitLanded};
 use crate::models::combat::{Stat, Stats};
 use crate::models::{Player, SceneCamera, Session};
 use crate::player::control::{JumpLaunched, LandingImpact};
@@ -19,7 +19,7 @@ pub fn plugin(app: &mut App) {
         .add_observer(on_jump_rumble)
         .add_observer(on_landing_shake)
         .add_observer(on_landing_rumble)
-        .add_systems(Update, tick_hit_stop)
+        .add_systems(Update, (tick_hit_stop, shake_when_hurt))
         .add_systems(
             PostUpdate,
             apply_camera_shake
@@ -115,6 +115,18 @@ fn on_screen_shake(
     let intensity = on.event().feedback.shake_intensity;
     let diminish = 1.0 - shake.trauma * 0.7;
     shake.trauma = (shake.trauma + intensity * diminish).min(0.7);
+}
+
+fn shake_when_hurt(
+    player: Query<&Health, (With<Player>, Changed<Health>)>,
+    mut previous: Local<f32>,
+    mut shake: ResMut<ScreenShake>,
+) {
+    let Ok(health) = player.single() else { return };
+    if health.current < *previous {
+        shake.trauma = (shake.trauma + 0.45).min(0.7);
+    }
+    *previous = health.current;
 }
 
 fn apply_camera_shake(

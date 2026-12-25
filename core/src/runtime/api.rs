@@ -14,6 +14,9 @@ pub enum Intent {
         entity_id: u64,
         is_crit: bool,
     },
+    FurySpent {
+        entity_id: u64,
+    },
     DamageDealt {
         target_id: u64,
         amount: f32,
@@ -143,6 +146,7 @@ pub fn build_gameplay_module() -> Result<Module, ContextError> {
     m.function("remove_buff", remove_buff).build()?;
     m.function("set_stat", set_stat).build()?;
     m.function("grant_fury", grant_fury).build()?;
+    m.function("spend_fury", spend_fury).build()?;
     m.function("kill", kill).build()?;
     m.function("set_behavior", set_behavior).build()?;
     m.function("move_toward", move_toward).build()?;
@@ -237,6 +241,12 @@ fn grant_fury(entity: &Combatant, hit: &Hit) {
     push_intent(Intent::FuryHit {
         entity_id: entity.id,
         is_crit: hit.is_crit,
+    });
+}
+
+fn spend_fury(entity: &Combatant) {
+    push_intent(Intent::FurySpent {
+        entity_id: entity.id,
     });
 }
 
