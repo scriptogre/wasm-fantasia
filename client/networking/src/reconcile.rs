@@ -117,6 +117,7 @@ pub(super) struct EnemySnapshot {
 pub(super) struct PlayerSnapshot {
     pub identity: Identity,
     pub online: bool,
+    pub kills: u32,
     pub x: f32,
     pub y: f32,
     pub z: f32,
@@ -152,6 +153,7 @@ impl From<&ServerPlayer> for PlayerSnapshot {
         Self {
             identity: p.identity,
             online: p.online,
+            kills: p.kills,
             x: p.x,
             y: p.y,
             z: p.z,
@@ -209,6 +211,7 @@ pub struct DbEventQueue(pub(super) Arc<Mutex<Vec<DbEvent>>>);
 
 #[derive(Resource, Default)]
 pub struct ServerEntityMap {
+    pub local_kills: u32,
     pub enemies: HashMap<u64, Entity>,
     pub players: HashMap<Identity, Entity>,
     synced: bool,
@@ -376,6 +379,7 @@ pub(super) fn drain_db_events(
             }
             DbEvent::PlayerInsert { player } => {
                 if my_id == Some(player.identity) {
+                    entity_map.local_kills = player.kills;
                     if let Ok((mut health, mut stats)) = local_health.single_mut() {
                         health.current = player.health;
                         health.max = player.max_health;
@@ -422,6 +426,7 @@ pub(super) fn drain_db_events(
             }
             DbEvent::PlayerUpdate { identity, new } => {
                 if my_id == Some(identity) {
+                    entity_map.local_kills = new.kills;
                     if let Ok((mut health, mut stats)) = local_health.single_mut() {
                         health.current = new.health;
                         health.max = new.max_health;

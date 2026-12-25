@@ -97,27 +97,19 @@ fn apply_pending_knockback(
     }
 }
 
-/// Detect when the server sets local player health to 0 and trigger game over.
-/// The reconciler syncs health from the DB — this system watches for the
-/// transition via Bevy change detection, keeping concerns separated.
 fn sync_life_state(
     screen: Res<State<Screen>>,
-    query: Query<
-        &Health,
-        (
-            With<PlayerCombatant>,
-            Without<RemotePlayer>,
-            Changed<Health>,
-        ),
-    >,
+    mode: Res<GameMode>,
+    entities: Res<crate::networking::ServerEntityMap>,
+    player: Single<&Health, (With<PlayerCombatant>, Without<RemotePlayer>)>,
     mut commands: Commands,
 ) {
-    if let Ok(health) = query.single() {
-        if *screen.get() == Screen::Gameplay && health.current <= 0.0 {
-            commands.trigger(GoTo(Screen::GameOver));
-        } else if *screen.get() == Screen::GameOver && health.current > 0.0 {
-            commands.trigger(GoTo(Screen::Connecting));
-        }
+    let won =
+        *mode == GameMode::Singleplayer && entities.local_kills >= game_core::combat::KILL_GOAL;
+    if *screen.get() == Screen::Gameplay && (player.is_dead() || won) {
+        commands.trigger(GoTo(Screen::GameOver));
+    } else if *screen.get() == Screen::GameOver && !player.is_dead() && entities.local_kills == 0 {
+        commands.trigger(GoTo(Screen::Connecting));
     }
 }
 
@@ -142,4 +134,48 @@ fn on_death(
     }
 
     commands.entity(event.entity).despawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::networking::ServerEntityMap;
+    use game_core::combat::KILL_GOAL;
+
+    #[test]
+    fn wait_for_server_reset_after_victory() {
+        let mut app = App::new();
+        app.insert_resource(GameMode::Singleplayer)
+            .init_resource::<ServerEntityMap>()
+            .insert_resource(State::new(Screen::Gameplay))
+            .insert_resource(NextState::<Screen>::Unchanged)
+            .add_observer(crate::screens::on_go_to)
+            .add_systems(Update, sync_life_state);
+        app.world_mut().spawn((PlayerCombatant, Health::new(100.0)));
+        app.world_mut()
+            .resource_mut::<ServerEntityMap>()
+            .local_kills = KILL_GOAL;
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<Screen>>(),
+            NextState::Pending(Screen::GameOver)
+        ));
+
+        app.insert_resource(State::new(Screen::GameOver))
+            .insert_resource(NextState::<Screen>::Unchanged);
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<Screen>>(),
+            NextState::Unchanged
+        ));
+
+        app.world_mut()
+            .resource_mut::<ServerEntityMap>()
+            .local_kills = 0;
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<Screen>>(),
+            NextState::Pending(Screen::Connecting)
+        ));
+    }
 }

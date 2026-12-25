@@ -96,8 +96,13 @@ fn spawn_connecting_screen(
     }
 
     commands.insert_resource(log);
+    // A native solo session compiles the server module before connecting.
+    let timeout = match server_target.as_deref() {
+        Some(ServerTarget::Local { .. }) => 60.0,
+        _ => CONNECTION_TIMEOUT_SECS,
+    };
     commands.insert_resource(ConnectionTimeout(Timer::from_seconds(
-        CONNECTION_TIMEOUT_SECS,
+        timeout,
         TimerMode::Once,
     )));
 

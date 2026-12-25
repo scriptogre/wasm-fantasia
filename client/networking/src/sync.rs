@@ -8,7 +8,6 @@ use super::SpacetimeDbConnection;
 use super::generated::player_table::PlayerTableAccess;
 use super::generated::update_position_reducer::update_position;
 use super::reconcile::{ServerId, ServerSnapshot, WorldEntity};
-use game_client_models::Animation;
 use game_client_models::Player as LocalPlayer;
 use game_client_models::combat::AttackState;
 
@@ -134,14 +133,7 @@ pub(super) fn send_local_position(
     let animation_state = player.animation_state.server_id();
 
     let (attack_sequence, attack_animation) = if let Some(attack) = attack_state {
-        let anim = if attack.is_crit {
-            Animation::MeleeHook
-        } else if attack.attack_count % 2 == 1 {
-            Animation::PunchJab
-        } else {
-            Animation::PunchCross
-        };
-        (attack.attack_count, anim.attack_id())
+        (attack.attack_count, attack.get_animation().attack_id())
     } else {
         (0, 0)
     };

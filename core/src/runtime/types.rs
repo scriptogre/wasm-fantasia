@@ -1,6 +1,6 @@
 use rune::Any;
 
-#[derive(Any, Debug, Clone)]
+#[derive(Any, Debug, Clone, Default)]
 pub struct Combatant {
     #[rune(get, set)]
     pub id: u64,
@@ -42,7 +42,16 @@ pub struct Combatant {
     pub speed: f32,
 }
 
-#[derive(Any, Debug, Clone)]
+impl Combatant {
+    pub fn can_reach(&self, x: f32, y: f32, z: f32) -> bool {
+        let dx = x - self.pos_x;
+        let dz = z - self.pos_z;
+        (y - self.pos_y).abs() <= crate::combat::defaults::ATTACK_VERTICAL_REACH
+            && dx * dx + dz * dz <= self.attack_range * self.attack_range
+    }
+}
+
+#[derive(Any, Debug, Clone, Default)]
 #[rune(constructor)]
 pub struct Hit {
     #[rune(get, set)]

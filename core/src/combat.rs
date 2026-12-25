@@ -1,6 +1,15 @@
 //! Shared combat logic — constants, hit detection, timing, feedback.
 
-/// Default combat stats — single source of truth for client and server.
+pub const KILL_GOAL: u32 = 24;
+pub const SLAM_FURY: i64 = 6;
+
+/// Return the wave number and the enemies still needed to clear it.
+pub fn next_wave(kills: u32) -> Option<(usize, u32)> {
+    [6, 14, KILL_GOAL].into_iter().enumerate()
+        .find(|&(_, end)| kills < end)
+        .map(|(index, end)| (index + 1, end - kills))
+}
+
 pub mod defaults {
     pub const HEALTH: f32 = 100.0;
     pub const ATTACK_DAMAGE: f32 = 25.0;
@@ -268,12 +277,12 @@ pub struct HitFeedback {
 
 impl HitFeedback {
     /// Standard melee hit feedback values.
-    pub fn standard(is_crit: bool) -> Self {
+    pub fn standard(heavy: bool) -> Self {
         Self {
-            hit_stop_duration: 0.04,
-            shake_intensity: 0.25,
-            flash_duration: if is_crit { 0.15 } else { 0.08 },
-            rumble_strong: 0.35,
+            hit_stop_duration: if heavy { 0.075 } else { 0.035 },
+            shake_intensity: if heavy { 0.42 } else { 0.18 },
+            flash_duration: if heavy { 0.15 } else { 0.08 },
+            rumble_strong: if heavy { 0.65 } else { 0.35 },
             rumble_weak: 0.21,
             rumble_duration: 60.0,
         }
@@ -336,6 +345,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stop_after_three_waves() {
+        assert_eq!(next_wave(0), Some((1, 6)));
+        assert_eq!(next_wave(5), Some((1, 1)));
+        assert_eq!(next_wave(6), Some((2, 8)));
+        assert_eq!(next_wave(14), Some((3, 10)));
+        assert_eq!(next_wave(24), None);
+    }
+
+    #[test]
     fn enemy_animation_state_keeps_attack_authoritative() {
         assert_eq!(
             enemy_animation_state(EnemyBehaviorKind::Attack, 0.0),
@@ -365,8 +383,6 @@ pub mod ground_pound {
     pub const RADIUS: f32 = 6.0;
     pub const KNOCKBACK: f32 = 20.0;
     pub const LAUNCH: f32 = 8.0;
-    /// Damage multiplier: ground pound deals 4x normal attack damage.
-    pub const DAMAGE_MULTIPLIER: f32 = 4.0;
     /// Minimum downward velocity to allow ground pound activation.
     /// Low threshold so it triggers almost immediately after jump apex.
     pub const MIN_VELOCITY: f32 = 0.5;

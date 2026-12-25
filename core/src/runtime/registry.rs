@@ -1,4 +1,13 @@
-use std::collections::HashMap;
+use super::{Combatant, Effect, Hit, Intent};
+use crate::fury::{self, Fury};
+use std::{collections::HashMap, sync::Arc};
+
+#[derive(Default)]
+pub struct ResolvedAttack {
+    pub hits: HashMap<u64, Hit>,
+    pub fury: Option<Fury>,
+    pub stats: Vec<(String, f32)>,
+}
 
 use super::ScriptEngine;
 
@@ -111,6 +120,61 @@ pub const BUILTIN_SCRIPTS: &[ScriptDefinition] = &[
 ];
 
 impl ScriptRegistry {
+    /// Prediction and server authority interpret the same Rune output.
+    pub fn resolve_attack(
+        self: &Arc<Self>,
+        ability: &str,
+        source: Combatant,
+        targets: Vec<Combatant>,
+        behaviors: Vec<String>,
+        roll: f32,
+    ) -> Result<ResolvedAttack, String> {
+        let engine = self
+            .get(ability)
+            .ok_or_else(|| format!("Unknown ability: {ability}"))?;
+        let owner = source.id;
+        let mut stacks = source.fury_stacks;
+        let (intents, effects) = engine
+            .call_ability_with_behaviors(
+                "on_ability_start",
+                source,
+                targets,
+                roll,
+                self.clone(),
+                behaviors,
+            )
+            .map_err(|e| format!("{ability}: {e}"))?;
+
+        let mut result = ResolvedAttack::default();
+        for intent in intents {
+            match intent {
+                Intent::DamageDealt { target_id, amount } => {
+                    result.hits.entry(target_id).or_default().damage += amount;
+                }
+                Intent::KnockbackApplied { target_id, force } => {
+                    result.hits.entry(target_id).or_default().knockback += force;
+                }
+                Intent::FuryHit { entity_id, is_crit } if entity_id == owner => {
+                    let next = fury::on_hit(stacks, is_crit);
+                    stacks = next.stacks;
+                    result.fury = Some(next);
+                }
+                Intent::StatSet { stat, value, .. } => result.stats.push((stat, value)),
+                _ => {}
+            }
+        }
+        for effect in effects {
+            if let Effect::Vfx { name, target_id } = effect {
+                if name == "crit_particles" {
+                    if let Some(hit) = result.hits.get_mut(&target_id) {
+                        hit.is_crit = true;
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+
     pub fn build_builtin() -> Self {
         let mut registry = Self::new();
         for script in BUILTIN_SCRIPTS {

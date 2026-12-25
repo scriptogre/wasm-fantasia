@@ -3,28 +3,15 @@ use bevy::gltf::GltfMesh;
 use bevy::prelude::*;
 use easy_ext::ext;
 
-/// Helper trait to spawn mesh with minimum effort
+/// Spawn a mesh with collision.
 ///
-/// # Example system of spawning 3D object
 /// ```rust,no_run
+/// use bevy::{gltf::GltfMesh, prelude::*};
+/// use game_client_models::SpawnCollidingMesh;
 ///
-/// pub fn spawn(
-///     models: Res<Models>,
-///     gltf_assets: Res<Assets<Gltf>>,
-///     mut meshes: ResMut<Assets<Mesh>>,
-///     mut commands: Commands,
-/// ) {
-///     let Some(obj) = gltf_assets.get(&models.scene) else {
-///         return;
-///     };
-///
-///     commands.spawn_colliding_mesh(
-///         obj,
-///         &meshes,
-///         &gltf_meshes,
-///         Transform::from_scale(Vec3::splat(3.0)),
-///         );
-///     }
+/// fn spawn(mut commands: Commands, model: &Gltf, meshes: ResMut<Assets<Mesh>>, gltf_meshes: Res<Assets<GltfMesh>>) {
+///     commands.spawn_colliding_mesh(model, &meshes, &gltf_meshes, Transform::default());
+/// }
 /// ```
 #[ext(SpawnCollidingMesh)]
 impl Commands<'_, '_> {

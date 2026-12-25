@@ -928,6 +928,21 @@ mod tests {
     }
 
     #[test]
+    fn double_slam_damage_at_six_fury() {
+        let registry = Arc::new(ScriptRegistry::build_builtin());
+        for (stacks, damage) in [(5, 40.0), (6, 80.0)] {
+            let source = Combatant { fury_stacks: stacks, ..test_combatant(1) };
+            let (intents, _) = registry.get("ground_pound").unwrap()
+                .call_ability_with_behaviors(
+                    "on_ability_start", source, vec![test_combatant(2)], 1.0,
+                    registry.clone(), vec!["stacking".into()],
+                ).unwrap();
+            assert!(matches!(intents[0], Intent::DamageDealt { amount, .. } if amount == damage),
+                "{stacks} Fury: {intents:?}");
+        }
+    }
+
+    #[test]
     fn ground_pound_with_hooks_and_crit() {
         let mut registry = ScriptRegistry::new();
         registry
@@ -961,9 +976,8 @@ mod tests {
         // base_damage = 10 * 4 = 40, crit doubles it → 80
         // knockback = 20, crit doubles → 40
         // Expected intents: DamageDealt(80), KnockbackApplied(40)
-        // Expected effects: Animate, Sound, Vfx(shockwave), ScreenShake
         assert_eq!(intents.len(), 2, "expected 2 intents, got {intents:?}");
-        assert_eq!(effects.len(), 4, "expected 4 effects, got {effects:?}");
+        assert!(effects.iter().any(|e| matches!(e, Effect::Vfx { name, target_id: 2 } if name == "crit_particles")));
         assert!(
             matches!(intents[0], Intent::DamageDealt { target_id: 2, amount } if (amount - 80.0).abs() < f32::EPSILON),
             "ground pound crit damage should be 80, got {:?}",

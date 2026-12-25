@@ -129,6 +129,7 @@ pub fn clear_logs() {
 /// Build the `gameplay` module that Rune scripts import via `use gameplay::*;`.
 pub fn build_gameplay_module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate("gameplay")?;
+    m.constant("SLAM_FURY", crate::combat::SLAM_FURY).build()?;
 
     // Register types so Rune knows about Combatant and Hit.
     m.ty::<Combatant>()?;

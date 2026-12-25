@@ -26,41 +26,17 @@ pub fn spawn_enemies(
         return;
     };
 
-    let world_id = player.world_id;
-
-    // Per-enemy scatter using hash that varies meaningfully per index
+    if player.world_id != 0 {
+        return;
+    }
+    let player = Player { x, z, ..player };
     let seed = ctx.timestamp.to_micros_since_unix_epoch() as u64;
-    let count = 500;
-
-    for i in 0..count {
-        let h = (seed ^ 0xDEADBEEF)
-            .wrapping_add(i as u64)
-            .wrapping_mul(6364136223846793005);
+    for i in 0..500 {
+        let h = (seed ^ 0xDEADBEEF).wrapping_add(i).wrapping_mul(6364136223846793005);
         let angle = (h & 0xFFFF) as f32 / 65535.0 * std::f32::consts::TAU;
         let radius = defaults::ENEMY_SPAWN_RADIUS_MIN
-            + ((h >> 16) & 0xFFFF) as f32 / 65535.0
-                * (defaults::ENEMY_SPAWN_RADIUS_MAX - defaults::ENEMY_SPAWN_RADIUS_MIN);
-
-        ctx.db.enemy().insert(Enemy {
-            id: 0,
-            enemy_type: enemy_types::BASIC,
-            world_id,
-            x: x + angle.cos() * radius,
-            y: defaults::ENEMY_SPAWN_Y,
-            z: z + angle.sin() * radius,
-            rotation_y: 0.0,
-            velocity_x: 0.0,
-            velocity_y: 0.0,
-            velocity_z: 0.0,
-            animation_state: EnemyBehaviorKind::IDLE,
-            state_start_time: 0,
-            health: defaults::ENEMY_HEALTH,
-            max_health: defaults::ENEMY_HEALTH,
-            attack_damage: defaults::ENEMY_ATTACK_DAMAGE,
-            attack_range: defaults::ENEMY_ATTACK_RANGE,
-            attack_speed: 1.0,
-            last_attack_time: 0,
-        });
+            + ((h >> 16) & 0xFFFF) as f32 / 65535.0 * (defaults::ENEMY_SPAWN_RADIUS_MAX - defaults::ENEMY_SPAWN_RADIUS_MIN);
+        crate::horde::spawn_enemy(ctx, &player, enemy_types::BASIC, angle, radius);
     }
 }
 
@@ -71,21 +47,9 @@ pub fn clear_enemies(ctx: &spacetimedb::ReducerContext) {
         return;
     };
 
-    let world_id = player.world_id;
-    let enemy_ids: Vec<u64> = ctx
-        .db
-        .enemy()
-        .world_id()
-        .filter(&world_id)
-        .map(|e| e.id)
-        .collect();
-
-    let count = enemy_ids.len();
-    for id in enemy_ids {
-        ctx.db.enemy().id().delete(id);
+    if player.world_id == 0 {
+        ctx.db.enemy().world_id().delete(player.world_id);
     }
-
-    spacetimedb::log::info!("Cleared {} enemies from world {}", count, world_id);
 }
 
 // =============================================================================
@@ -376,8 +340,9 @@ pub fn game_tick(ctx: &spacetimedb::ReducerContext, _args: TickSchedule) {
                 let dx = nearest_pos.0 - enemy.x;
                 let dz = nearest_pos.1 - enemy.z;
                 let inv_dist = 1.0 / nearest_dist;
-                vx = dx * inv_dist * defaults::ENEMY_WALK_SPEED;
-                vz = dz * inv_dist * defaults::ENEMY_WALK_SPEED;
+                let speed = combat::enemy_defaults(enemy.enemy_type).speed;
+                vx = dx * inv_dist * speed;
+                vz = dz * inv_dist * speed;
             }
 
             // Add separation force, but when not chasing, remove the component

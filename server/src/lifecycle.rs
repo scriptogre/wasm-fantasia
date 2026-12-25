@@ -6,13 +6,12 @@ use crate::schema::*;
 #[spacetimedb::reducer]
 pub fn join_game(ctx: &spacetimedb::ReducerContext, name: Option<String>, world_id: u32) {
     let now = ctx.timestamp.to_micros_since_unix_epoch();
+    clear_effects(ctx);
     if let Some(existing) = ctx.db.player().identity().find(ctx.sender()) {
         ctx.db.player().identity().update(Player {
             online: true,
             world_id,
-            health: existing.max_health,
-            last_update: now,
-            ..existing
+            ..reset_player(existing, now)
         });
     } else {
         ctx.db.player().insert(Player {
@@ -38,13 +37,14 @@ pub fn join_game(ctx: &spacetimedb::ReducerContext, name: Option<String>, world_
             knockback_force: defaults::KNOCKBACK,
             attack_speed: defaults::ATTACK_SPEED,
             last_attack_time: 0,
+            kills: 0,
         });
     }
 
-    // Ensure horde spawner is running for this world (idempotent — won't
-    // reset an already-active horde since start_horde uses insert-or-update).
-    if ctx.db.horde_state().world_id().find(world_id).is_none() {
+    if world_id == 0 && ctx.db.horde_state().world_id().find(world_id).is_none() {
         crate::horde::start_horde(ctx, world_id);
+    } else if world_id != 0 {
+        clear_solo_world(ctx, world_id);
     }
 }
 
@@ -55,7 +55,9 @@ fn reset_player(player: Player, now: i64) -> Player {
         x: 0.0,
         y: 1.0,
         z: 0.0,
-        attack_speed: 1.0,
+        attack_speed: defaults::ATTACK_SPEED,
+        last_attack_time: 0,
+        kills: 0,
         last_update: now,
         ..player
     }
@@ -63,16 +65,7 @@ fn reset_player(player: Player, now: i64) -> Player {
 
 /// Clear all active effects owned by the given identity.
 fn clear_effects(ctx: &spacetimedb::ReducerContext) {
-    let effect_ids: Vec<u64> = ctx
-        .db
-        .active_effect()
-        .iter()
-        .filter(|e| e.owner == ctx.sender())
-        .map(|e| e.id)
-        .collect();
-    for id in effect_ids {
-        ctx.db.active_effect().id().delete(id);
-    }
+    ctx.db.active_effect().owner().delete(ctx.sender());
 }
 
 /// Reset health to max and reposition player at spawn point.
@@ -86,9 +79,7 @@ pub fn respawn(ctx: &spacetimedb::ReducerContext) {
         return;
     }
 
-    let now = ctx.timestamp.to_micros_since_unix_epoch();
-    clear_effects(ctx);
-    ctx.db.player().identity().update(reset_player(player, now));
+    restart_run(ctx);
 }
 
 /// Full run restart: respawn the player and clear all enemies in their world.
@@ -99,27 +90,16 @@ pub fn restart_run(ctx: &spacetimedb::ReducerContext) {
     };
 
     let world_id = player.world_id;
-    let is_solo = world_id != 0;
-    let now = ctx.timestamp.to_micros_since_unix_epoch();
-
     clear_effects(ctx);
+    clear_solo_world(ctx, world_id);
+    let now = ctx.timestamp.to_micros_since_unix_epoch();
     ctx.db.player().identity().update(reset_player(player, now));
+}
 
-    // Only clear enemies and reset the horde in solo worlds — never wipe a
-    // shared multiplayer world or reset its spawner because one player died.
-    if is_solo {
-        let enemy_ids: Vec<u64> = ctx
-            .db
-            .enemy()
-            .world_id()
-            .filter(&world_id)
-            .map(|e| e.id)
-            .collect();
-        for id in enemy_ids {
-            ctx.db.enemy().id().delete(id);
-        }
-
-        crate::horde::start_horde(ctx, world_id);
+fn clear_solo_world(ctx: &spacetimedb::ReducerContext, world_id: u32) {
+    if world_id != 0 {
+        ctx.db.enemy().world_id().delete(world_id);
+        ctx.db.world_pause().world_id().delete(world_id);
     }
 }
 
@@ -138,7 +118,7 @@ pub fn on_disconnect(ctx: &spacetimedb::ReducerContext) {
 fn set_player_offline(ctx: &spacetimedb::ReducerContext) {
     if let Some(player) = ctx.db.player().identity().find(ctx.sender()) {
         let world_id = player.world_id;
-        let is_solo = world_id != 0;
+        clear_effects(ctx);
 
         ctx.db.player().identity().update(Player {
             online: false,
@@ -146,21 +126,6 @@ fn set_player_offline(ctx: &spacetimedb::ReducerContext) {
             ..player
         });
 
-        // Clean up solo world data to prevent abandoned state accumulating.
-        // "shared" is the multiplayer world — never delete its entities.
-        // CombatEvent is an event table — auto-deleted after broadcast, no cleanup needed.
-        if is_solo {
-            crate::horde::stop_horde(ctx, world_id);
-            let enemy_ids: Vec<u64> = ctx
-                .db
-                .enemy()
-                .world_id()
-                .filter(&world_id)
-                .map(|e| e.id)
-                .collect();
-            for id in enemy_ids {
-                ctx.db.enemy().id().delete(id);
-            }
-        }
+        clear_solo_world(ctx, world_id);
     }
 }

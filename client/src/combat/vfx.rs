@@ -119,6 +119,7 @@ fn tick_hit_flash(
 #[derive(Resource)]
 pub struct ArcSlashAssets {
     pub mesh: Handle<Mesh>,
+    pub hook: Handle<StandardMaterial>,
     pub material: Handle<StandardMaterial>,
 }
 
@@ -135,10 +136,10 @@ fn setup_phantom_fist_assets(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let arc_mesh = create_arc_mesh(VFX_RANGE, VFX_ARC_DEGREES.to_radians(), 0.6, 16);
+    let arc_mesh = create_arc_mesh(VFX_RANGE, VFX_ARC_DEGREES.to_radians(), 0.16, 32);
     let mesh = meshes.add(arc_mesh);
 
-    let material = materials.add(StandardMaterial {
+    let material = StandardMaterial {
         base_color: Color::srgba(0.7, 0.85, 1.0, 0.4),
         emissive: LinearRgba::new(2.0, 3.0, 5.0, 1.0),
         alpha_mode: AlphaMode::Blend,
@@ -146,9 +147,13 @@ fn setup_phantom_fist_assets(
         cull_mode: None,
         double_sided: true,
         ..default()
+    };
+    let hook = materials.add(StandardMaterial {
+        base_color: crate::ui::colors::AMBER.with_alpha(0.75),
+        emissive: LinearRgba::new(5.0, 2.0, 0.3, 1.0),
+        ..material.clone()
     });
-
-    commands.insert_resource(ArcSlashAssets { mesh, material });
+    commands.insert_resource(ArcSlashAssets { mesh, hook, material: materials.add(material) });
 }
 
 fn create_arc_mesh(radius: f32, arc_angle: f32, height: f32, segments: u32) -> Mesh {
@@ -195,7 +200,7 @@ fn create_arc_mesh(radius: f32, arc_angle: f32, height: f32, segments: u32) -> M
 
 fn on_phantom_fist(
     on: On<AttackIntent>,
-    transforms: Query<&Transform>,
+    transforms: Query<(&Transform, &crate::combat::AttackState)>,
     assets: Option<Res<ArcSlashAssets>>,
     mut commands: Commands,
 ) {
@@ -203,23 +208,20 @@ fn on_phantom_fist(
         return;
     };
 
-    let Ok(tf) = transforms.get(on.event().attacker) else {
-        return;
+    let Ok((tf, attack)) = transforms.get(on.attacker) else { return };
+    let (material, tilt) = match attack.get_animation() {
+        crate::models::Animation::MeleeHook => (&assets.hook, 0.0),
+        crate::models::Animation::PunchJab => (&assets.material, 0.12),
+        _ => (&assets.material, -0.12),
     };
-
-    let pos = tf.translation + Vec3::Y * 0.8;
-
+    let start_scale = Vec3::new(0.4, 1.0, 0.4);
     commands.spawn((
-        ArcSlash {
-            timer: 0.0,
-            duration: 0.15,
-            start_scale: Vec3::new(0.3, 1.0, 0.3),
-        },
+        ArcSlash { timer: 0.0, duration: 0.14, start_scale },
         Mesh3d(assets.mesh.clone()),
-        MeshMaterial3d(assets.material.clone()),
-        Transform::from_translation(pos)
-            .with_rotation(tf.rotation)
-            .with_scale(Vec3::new(0.3, 1.0, 0.3)),
+        MeshMaterial3d(material.clone()),
+        Transform::from_translation(tf.translation + Vec3::Y * 0.3)
+            .with_rotation(tf.rotation * Quat::from_rotation_z(tilt))
+            .with_scale(start_scale),
     ));
 }
 
@@ -238,8 +240,8 @@ fn tick_phantom_fist(
         }
 
         let eased = 1.0 - (1.0 - t).powi(3);
-        let scale = slash.start_scale.lerp(Vec3::ONE, eased);
-        transform.scale = scale;
+        transform.scale = slash.start_scale.lerp(Vec3::ONE, eased);
+        transform.scale.y = 1.0 - t;
     }
 }
 

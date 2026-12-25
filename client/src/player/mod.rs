@@ -177,7 +177,7 @@ pub fn spawn_player(
             // combat components
             (
                 Health::new(100.0),
-                AttackState::new(0.15), // Fast attack chaining
+                AttackState::default(),
                 Combatant,
                 PlayerCombatant,
             ),

@@ -132,7 +132,7 @@ fn movement(
             } else {
                 direction * player.speed * attack_factor
             },
-            desired_forward: if attack.is_attacking() {
+            desired_forward: if attack.in_windup() {
                 None
             } else {
                 Dir3::new(direction).ok()

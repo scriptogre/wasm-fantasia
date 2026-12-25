@@ -12,12 +12,11 @@ mod vfx;
 pub use attack::{VFX_ARC_DEGREES, VFX_RANGE};
 // Re-export combat types from the models crate
 pub use crate::models::combat::{
-    AttackIntent, AttackPhase, AttackState, Combatant, DamageDealt, Died, Enemy, EnemyBehavior,
+    AttackIntent, AttackState, Combatant, DamageDealt, Died, Enemy, EnemyBehavior,
     GroundPoundImpact, Health, HitLanded, LandingImpact, PendingKnockback, PlayerCombatant,
 };
 pub use feedback::*;
 pub use floaters::*;
-pub use targeting::LockedTarget;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins((

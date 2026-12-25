@@ -57,6 +57,9 @@ mod hot_reload {
 
         for subdir in &["behaviors", "abilities", "enemies"] {
             let dir = script_dir.join(subdir);
+            if *subdir == "enemies" && !dir.exists() {
+                continue;
+            }
             let entries = std::fs::read_dir(&dir)
                 .map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
 

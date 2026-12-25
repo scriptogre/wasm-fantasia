@@ -32,6 +32,8 @@ pub struct Player {
     pub knockback_force: f32,
     pub attack_speed: f32,
     pub last_attack_time: i64,
+    #[default(0)]
+    pub kills: u32,
 }
 
 /// Server-authoritative enemy.
