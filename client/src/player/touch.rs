@@ -226,7 +226,10 @@ fn touch_input(
     let mut pause = false;
     let mut look = Vec2::ZERO;
     if active {
-        for touch in touches.iter() {
+        let quick_taps = touches
+            .iter_just_pressed()
+            .filter(|touch| touches.just_released(touch.id()));
+        for touch in touches.iter().chain(quick_taps) {
             let start = touch.start_position() * pointer_scale;
             let button = buttons.iter().find_map(|(button, node, transform, _)| {
                 node.contains_point(*transform, start)

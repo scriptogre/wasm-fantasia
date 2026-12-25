@@ -7,6 +7,7 @@ use bevy::{
 use bevy_seedling::prelude::*;
 
 pub(super) fn plugin(app: &mut App) {
+    app.add_systems(Update, activate_quick_taps);
     app.add_systems(Update, (style_buttons, style_focus, scroll_menus))
         .add_observer(
             |on: On<Pointer<Press>>,
@@ -41,6 +42,25 @@ pub(super) fn plugin(app: &mut App) {
                 }
             },
         );
+}
+
+// Bevy sends Click to the previous frame's target. A one-frame touch has none.
+fn activate_quick_taps(
+    mut presses: MessageReader<Pointer<Press>>,
+    touches: Res<Touches>,
+    buttons: Query<(), (With<Button>, With<Pressed>, Without<InteractionDisabled>)>,
+    mut commands: Commands,
+) {
+    for press in presses.read() {
+        let entity = press.entity;
+        if let Some(id) = press.pointer_id.get_touch_id()
+            && touches.just_released(id)
+            && buttons.contains(entity)
+        {
+            commands.entity(entity).remove::<Pressed>();
+            commands.trigger(Activate { entity });
+        }
+    }
 }
 
 fn style_buttons(

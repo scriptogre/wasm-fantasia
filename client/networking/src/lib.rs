@@ -64,18 +64,12 @@ fn default_uri() -> String {
             }) {
                 return uri;
             }
-            if let Some(host) = location.hostname().ok().filter(|h| !h.is_empty()) {
-                let scheme = match location.protocol().ok().as_deref() {
-                    Some("https:") => "wss",
-                    _ => "ws",
-                };
-                // HTTPS (production): use default port 443 — Caddy routes
-                // /database/* to SpacetimeDB on the same domain.
-                // HTTP (dev): SpacetimeDB runs on port 3000 locally.
-                return match scheme {
-                    "wss" => format!("wss://{host}"),
-                    _ => format!("ws://{host}:3000"),
-                };
+            if location.protocol().as_deref() == Ok("https:") {
+                if let Ok(host) = location.host() {
+                    return format!("wss://{host}");
+                }
+            } else if let Ok(host) = location.hostname() {
+                return format!("ws://{host}:3000");
             }
         }
     }
