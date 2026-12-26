@@ -4,8 +4,6 @@ use crate::fury::Fury;
 
 pub const KILL_GOAL: u32 = 40;
 pub const SLAM_FURY: i64 = 10;
-/// The finisher reaches this much further than a punch.
-pub const FINISHER_REACH: f32 = 1.15;
 
 /// Return the wave number and the enemies still needed to clear it.
 pub fn next_wave(kills: u32) -> Option<(usize, u32)> {
@@ -17,53 +15,6 @@ pub fn next_wave(kills: u32) -> Option<(usize, u32)> {
 /// The leap takes time, so Fury about to expire does not count as charged.
 pub fn can_slam(fury: Fury) -> bool {
     fury.stacks >= SLAM_FURY && fury.remaining_micros > 800_000
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ComboStep {
-    Jab,
-    Cross,
-    Finisher,
-}
-
-impl ComboStep {
-    pub fn from_sequence(sequence: u32) -> Self {
-        match sequence % 3 {
-            0 if sequence > 0 => Self::Finisher,
-            2 => Self::Cross,
-            _ => Self::Jab,
-        }
-    }
-
-    pub fn swing(self) -> Swing {
-        match self {
-            Self::Jab | Self::Cross => Swing {
-                ability: "melee_attack",
-                reach: 1.0,
-                launch: 3.0,
-            },
-            Self::Finisher => Swing {
-                ability: "finisher",
-                reach: FINISHER_REACH,
-                launch: 5.5,
-            },
-        }
-    }
-}
-
-pub struct Swing {
-    pub ability: &'static str,
-    pub reach: f32,
-    pub launch: f32,
-}
-
-#[test]
-fn every_third_swing_is_a_finisher() {
-    use ComboStep::*;
-    assert_eq!(
-        [0, 1, 2, 3, 4, 5, 6].map(ComboStep::from_sequence),
-        [Jab, Jab, Cross, Finisher, Jab, Cross, Finisher]
-    );
 }
 
 pub mod defaults {
@@ -257,15 +208,6 @@ pub mod player_anim_state {
     pub const KNOCK_BACK: u8 = 11;
 }
 
-/// Player attack animation encoding for the server DB (u8 wire format).
-/// 0 = no attack, 1–3 = specific attack clips.
-pub mod attack_anim {
-    pub const NONE: u8 = 0;
-    pub const PUNCH_JAB: u8 = 1;
-    pub const PUNCH_CROSS: u8 = 2;
-    pub const MELEE_HOOK: u8 = 3;
-}
-
 /// Enemy type encoding for the server DB.
 pub mod enemy_types {
     pub const BASIC: u8 = 0;
@@ -315,21 +257,8 @@ pub mod effect_types {
     pub const STACKING_DAMAGE: u8 = 0;
 }
 
-/// Attack timing constants (at 1.0x speed)
-pub mod attack_timing {
-    /// Base duration for punch animations (jab/cross)
-    pub const PUNCH_DURATION: f32 = 0.38;
-    /// Base duration for the finisher (bigger impact, longer recovery)
-    pub const HOOK_DURATION: f32 = 0.50;
-}
-
-pub mod hit_timing {
-    /// Fraction of the swing at which the hit lands.
-    pub const HIT_FRACTION: f32 = 0.35;
-    /// Fraction of each source clip at which the fist connects.
-    pub const PUNCH_CONTACT: f32 = 0.55;
-    pub const HOOK_CONTACT: f32 = 0.50;
-}
+/// Fraction of the attack at which the hit lands.
+pub const HIT_FRACTION: f32 = 0.35;
 
 /// Per-action feedback configuration, computed by rules.
 #[derive(Debug, Clone, Default)]

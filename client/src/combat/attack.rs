@@ -189,21 +189,20 @@ fn predict_attack(
 ) {
     let (attacker, transform, health, mut stats, attack, behaviors) = player;
     let mut source = build_combatant(attacker, transform, health, Some(&stats));
-    let (ability, launch) = if let Some(pos) = impact {
+    let (ability, launch, powered) = if let Some(pos) = impact {
         source.pos_x = pos.x;
         source.pos_y = pos.y;
         source.pos_z = pos.z;
         source.attack_range = ground_pound::RADIUS;
         source.attack_arc = 360.0;
-        ("ground_pound", ground_pound::LAUNCH)
+        ("ground_pound", ground_pound::LAUNCH, true)
     } else {
-        let swing = attack.step().swing();
+        let swing = attack.get_attack();
         source.attack_range *= swing.reach;
-        (swing.ability, swing.launch)
+        (swing.ability, swing.launch, swing.heavy)
     };
     let origin = impact.unwrap_or(transform.translation);
     let forward = transform.forward().xz().normalize_or_zero();
-    let powered = impact.is_some() || attack.step() == game_core::combat::ComboStep::Finisher;
     let targets = enemies
         .iter()
         .filter(|(_, tf, hp)| {

@@ -145,7 +145,7 @@ pub(super) fn send_position(
     let animation_state = player.animation_state.server_id();
 
     let (attack_sequence, attack_animation) = if let Some(attack) = attack_state {
-        (attack.attack_count, attack.get_animation().attack_id())
+        (attack.attack_count, attack.get_attack().animation as u8)
     } else {
         (0, 0)
     };
