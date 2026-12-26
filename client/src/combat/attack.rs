@@ -79,9 +79,7 @@ fn tick_attack_state(
     mut commands: Commands,
 ) {
     for (attacker, mut state, stats, mut velocity) in &mut query {
-        if state.is_attacking()
-            && state.advance(time.delta_secs() * stats.get(&Stat::AttackSpeed).max(0.1))
-        {
+        if state.is_attacking() && state.advance(time.delta_secs(), stats.get(&Stat::AttackSpeed)) {
             // Plant the feet, or the dash slides through the enemy.
             if state.target.is_some() {
                 velocity.0 = Vec3::Y * velocity.y;
@@ -199,13 +197,13 @@ fn predict_attack(
         source.attack_arc = 360.0;
         ("ground_pound", ground_pound::LAUNCH)
     } else {
-        let swing = game_core::combat::choose_swing(attack.get_animation().attack_id());
+        let swing = attack.step().swing();
         source.attack_range *= swing.reach;
         (swing.ability, swing.launch)
     };
     let origin = impact.unwrap_or(transform.translation);
     let forward = transform.forward().xz().normalize_or_zero();
-    let powered = ability != "melee_attack";
+    let powered = impact.is_some() || attack.step() == game_core::combat::ComboStep::Finisher;
     let targets = enemies
         .iter()
         .filter(|(_, tf, hp)| {
