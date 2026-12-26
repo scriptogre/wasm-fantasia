@@ -6,7 +6,9 @@
 use super::*;
 use bevy::text::LineHeight;
 
-use crate::networking::{ReconnectTimer, SpacetimeDbConfig, SpacetimeDbConnection};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::networking::ReconnectTimer;
+use crate::networking::{SpacetimeDbConfig, SpacetimeDbConnection};
 use spacetimedb_sdk::DbContext;
 
 const CONNECTION_TIMEOUT_SECS: f32 = 10.0;
@@ -19,7 +21,6 @@ struct ConnectionTimeout(Timer);
 #[derive(Resource, Default)]
 struct ConnectionLog {
     lines: Vec<String>,
-    showed_target: bool,
     saw_resource: bool,
     saw_identity: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -213,28 +214,8 @@ fn advance_local_server(
 
 fn track_connection_state(
     conn: Option<Res<SpacetimeDbConnection>>,
-    mode: Res<GameMode>,
-    timer: Res<ReconnectTimer>,
-    screen: Res<State<Screen>>,
     mut log: ResMut<ConnectionLog>,
 ) {
-    // First run: dump connection diagnostics
-    if !log.showed_target {
-        log.showed_target = true;
-        let has_conn = conn.is_some();
-        info!(
-            "[connect] state={:?} mode={:?} conn={} timer={:.2}/{:.2}",
-            screen.get(),
-            *mode,
-            has_conn,
-            timer.0.elapsed_secs(),
-            timer.0.duration().as_secs_f32(),
-        );
-        if has_conn {
-            warn!("[connect] stale SpacetimeDbConnection resource exists");
-        }
-    }
-
     // Connection resource appeared — server responded
     if conn.is_some() && !log.saw_resource {
         log.saw_resource = true;
