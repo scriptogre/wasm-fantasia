@@ -281,9 +281,10 @@ mod tests {
 
     #[test]
     fn fastest_dash_still_reaches_the_furthest_target() {
-        use game_core::combat::{attack_timing::PUNCH_DURATION, hit_timing::HIT_FRACTION};
+        use game_core::combat::HIT_FRACTION;
+        use game_core::weapons;
         let fastest = 1.0 + game_core::fury::bonus_percent(i64::MAX) as f32 / 100.0;
-        let windup = PUNCH_DURATION * HIT_FRACTION / fastest;
+        let windup = weapons::get_attack(1).duration * HIT_FRACTION / fastest;
         let reach = windup * defaults::LUNGE_SPEED + defaults::ATTACK_RANGE;
         assert!(reach >= defaults::LUNGE_RANGE, "{reach}");
     }

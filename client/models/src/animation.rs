@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use game_core::weapons::AttackAnimation;
 
 /// GLTF animation clips the game uses. Single source of truth for both local and remote players.
 /// Unused clips are skipped during loading to save memory (especially on WASM).
@@ -79,25 +80,31 @@ impl Animation {
         Self::ALL.iter().find(|a| a.clip_name() == name).copied()
     }
 
-    /// Serialize an attack animation to a u8 ID for the server wire format.
-    pub fn attack_id(self) -> u8 {
-        use game_core::combat::attack_anim as A;
-        match self {
-            Self::PunchJab => A::PUNCH_JAB,
-            Self::PunchCross => A::PUNCH_CROSS,
-            Self::MeleeHook => A::MELEE_HOOK,
-            _ => A::NONE,
-        }
-    }
-
-    /// Deserialize from a u8 attack animation ID.
     pub fn from_attack_id(id: u8) -> Option<Self> {
-        use game_core::combat::attack_anim as A;
-        match id {
-            A::PUNCH_JAB => Some(Self::PunchJab),
-            A::PUNCH_CROSS => Some(Self::PunchCross),
-            A::MELEE_HOOK => Some(Self::MeleeHook),
-            _ => None,
+        use AttackAnimation::*;
+        [PunchJab, PunchCross, MeleeHook]
+            .into_iter()
+            .find(|&clip| clip as u8 == id)
+            .map(Self::from)
+    }
+}
+
+impl From<AttackAnimation> for Animation {
+    fn from(clip: AttackAnimation) -> Self {
+        match clip {
+            AttackAnimation::PunchJab => Self::PunchJab,
+            AttackAnimation::PunchCross => Self::PunchCross,
+            AttackAnimation::MeleeHook => Self::MeleeHook,
         }
     }
+}
+
+#[test]
+fn keep_multiplayer_clip_ids() {
+    use Animation::*;
+    assert_eq!(Animation::from_attack_id(0), None);
+    assert_eq!(Animation::from_attack_id(1), Some(PunchJab));
+    assert_eq!(Animation::from_attack_id(2), Some(PunchCross));
+    assert_eq!(Animation::from_attack_id(3), Some(MeleeHook));
+    assert_eq!(Animation::from_attack_id(255), None);
 }

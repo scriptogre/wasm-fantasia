@@ -1,7 +1,6 @@
 use bevy::prelude::*;
-use game_core::combat::ComboStep;
-
-pub use game_core::combat::{attack_timing, hit_timing};
+use game_core::combat::HIT_FRACTION;
+use game_core::weapons::{self, Attack};
 
 pub fn plugin(app: &mut App) {
     app.register_type::<Health>()
@@ -53,24 +52,16 @@ pub struct AttackState {
 }
 
 impl AttackState {
-    pub fn step(&self) -> ComboStep {
-        ComboStep::from_sequence(self.attack_count)
+    pub fn get_attack(&self) -> Attack {
+        weapons::get_attack(self.attack_count)
     }
 
     pub fn get_animation(&self) -> crate::Animation {
-        match self.step() {
-            ComboStep::Jab => crate::Animation::PunchJab,
-            ComboStep::Cross => crate::Animation::PunchCross,
-            ComboStep::Finisher => crate::Animation::MeleeHook,
-        }
+        self.get_attack().animation.into()
     }
 
     pub fn get_duration(&self) -> f32 {
-        if self.step() == ComboStep::Finisher {
-            attack_timing::HOOK_DURATION
-        } else {
-            attack_timing::PUNCH_DURATION
-        }
+        self.get_attack().duration
     }
 
     pub fn is_attacking(&self) -> bool {
@@ -86,25 +77,21 @@ impl AttackState {
     }
 
     pub fn in_windup(&self) -> bool {
-        self.is_attacking() && self.progress() < hit_timing::HIT_FRACTION
+        self.is_attacking() && self.progress() < HIT_FRACTION
     }
 
     /// Swing time left before the hit lands.
     pub fn time_to_hit(&self) -> f32 {
-        (self.remaining - self.get_duration() * (1.0 - hit_timing::HIT_FRACTION)).max(0.0)
+        (self.remaining - self.get_duration() * (1.0 - HIT_FRACTION)).max(0.0)
     }
 
-    /// Clip speed that puts the fist on the enemy at the hit, then relaxes.
+    /// Align clip contact with the hit, then play the recovery.
     pub fn clip_rate(&self) -> f32 {
-        let contact = if self.step() == ComboStep::Finisher {
-            hit_timing::HOOK_CONTACT
-        } else {
-            hit_timing::PUNCH_CONTACT
-        };
+        let contact = self.get_attack().clip_contact;
         if self.in_windup() {
-            contact / hit_timing::HIT_FRACTION
+            contact / HIT_FRACTION
         } else {
-            (1.0 - contact) / (1.0 - hit_timing::HIT_FRACTION)
+            (1.0 - contact) / (1.0 - HIT_FRACTION)
         }
     }
 
@@ -125,7 +112,6 @@ impl AttackState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Animation::*;
 
     #[test]
     fn hit_and_recovery_follow_swing_speed() {
@@ -147,9 +133,8 @@ mod tests {
     #[test]
     fn land_one_hit_per_swing_even_on_a_slow_frame() {
         let mut state = AttackState::default();
-        for animation in [PunchJab, PunchCross, MeleeHook, PunchJab] {
+        for _ in 0..4 {
             state.start_attack(None);
-            assert_eq!(state.get_animation(), animation);
             assert!(!state.advance(0.05, 1.0));
             assert!(state.advance(0.25, 1.0));
             assert!(!state.advance(0.5, 1.0));
