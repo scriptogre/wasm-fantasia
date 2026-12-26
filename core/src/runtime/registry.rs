@@ -1,4 +1,4 @@
-use super::{Combatant, Effect, Hit, Intent};
+use super::{Combatant, Hit, Intent};
 use crate::fury::{self, Fury};
 use std::{collections::HashMap, sync::Arc};
 
@@ -90,6 +90,56 @@ mod tests {
     }
 
     #[test]
+    fn crit_without_feedback_still_counts() {
+        let registry = Arc::new(ScriptRegistry::build_builtin());
+        let source = Combatant {
+            id: 1,
+            attack_damage: 10.0,
+            attack_range: 4.0,
+            crit_chance: 1.0,
+            crit_multiplier: 2.0,
+            ..Default::default()
+        };
+        let target = Combatant {
+            id: 2,
+            health: 100.0,
+            pos_z: 1.0,
+            ..Default::default()
+        };
+        let result = registry
+            .resolve_attack("finisher", source, vec![target], vec!["crit".into()], 0.1)
+            .unwrap();
+        assert!(result.hits[&2].is_crit);
+        assert_eq!(result.hits[&2].damage, 40.0);
+    }
+
+    #[test]
+    fn particles_cannot_turn_damage_into_a_crit() {
+        let mut registry = ScriptRegistry::new();
+        registry
+            .register(
+                "spark".into(),
+                r#"
+            use gameplay::*;
+            pub fn on_ability_start(source) {
+                apply_damage(source, 1.0);
+                vfx("crit_particles", source);
+            }
+        "#,
+            )
+            .unwrap();
+        let source = Combatant {
+            id: 1,
+            health: 2.0,
+            ..Default::default()
+        };
+        let result = Arc::new(registry)
+            .resolve_attack("spark", source, vec![], vec![], 0.0)
+            .unwrap();
+        assert!(!result.hits[&1].is_crit);
+    }
+
+    #[test]
     fn register_and_get() {
         let mut registry = ScriptRegistry::new();
         registry
@@ -172,7 +222,7 @@ impl ScriptRegistry {
             .ok_or_else(|| format!("Unknown ability: {ability}"))?;
         let owner = source.id;
         let mut stacks = source.fury_stacks;
-        let (intents, effects) = engine
+        let (intents, _) = engine
             .call_ability_with_behaviors(
                 "on_ability_start",
                 source,
@@ -186,8 +236,14 @@ impl ScriptRegistry {
         let mut result = ResolvedAttack::default();
         for intent in intents {
             match intent {
-                Intent::DamageDealt { target_id, amount } => {
-                    result.hits.entry(target_id).or_default().damage += amount;
+                Intent::DamageDealt {
+                    target_id,
+                    amount,
+                    is_crit,
+                } => {
+                    let hit = result.hits.entry(target_id).or_default();
+                    hit.damage += amount;
+                    hit.is_crit |= is_crit;
                 }
                 Intent::KnockbackApplied { target_id, force } => {
                     result.hits.entry(target_id).or_default().knockback += force;
@@ -203,15 +259,6 @@ impl ScriptRegistry {
                 }
                 Intent::StatSet { stat, value, .. } => result.stats.push((stat, value)),
                 _ => {}
-            }
-        }
-        for effect in effects {
-            if let Effect::Vfx { name, target_id } = effect {
-                if name == "crit_particles" {
-                    if let Some(hit) = result.hits.get_mut(&target_id) {
-                        hit.is_crit = true;
-                    }
-                }
             }
         }
         Ok(result)

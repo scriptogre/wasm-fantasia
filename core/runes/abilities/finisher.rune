@@ -8,16 +8,6 @@ pub fn on_ability_start(source) {
 
     for target in targets {
         let hit = Hit { damage: source.attack_damage * 2.0, knockback: source.knockback_force * 1.6, is_crit: false };
-
-        hit = fire_hook("on_pre_hit", source, target, hit);
-
-        apply_damage(target, hit.damage);
-        apply_knockback(target, hit.knockback);
-
-        hit = fire_hook("on_hit", source, target, hit);
-
-        if hit.is_crit {
-            vfx("crit_particles", target);
-        }
+        apply_hit(source, target, hit);
     }
 }
