@@ -1,3 +1,5 @@
+use crate::combat::{Direction, Targets};
+
 mod fists;
 
 pub use fists::get_attack;
@@ -5,6 +7,8 @@ pub use fists::get_attack;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attack {
     pub ability: &'static str,
+    pub targets: Targets,
+    pub direction: Direction,
     pub animation: AttackAnimation,
     pub trail: Trail,
     pub duration: f32,

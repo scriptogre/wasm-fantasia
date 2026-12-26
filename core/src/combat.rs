@@ -287,22 +287,45 @@ impl HitFeedback {
     }
 }
 
-/// Compute the position displacement for a knockback hit.
-/// Both client (singleplayer) and server (multiplayer) call this to ensure
-/// identical knockback behavior. Returns the world-space offset to apply.
-///
-/// TODO(server-physics): Replace with physics impulse once Avian3d runs on the
-/// server. Both client and server will apply the same impulse; the physics
-/// engine handles the smooth displacement. Delete this function at that point.
-pub fn knockback_displacement(
-    radial_dir: glam::Vec2,
-    forward: glam::Vec2,
-    knockback: f32,
-    push: f32,
-    launch: f32,
-) -> glam::Vec3 {
-    let xz = radial_dir * knockback + forward * push;
-    glam::Vec3::new(xz.x, launch, xz.y)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Targets {
+    Arc,
+    Nearby,
+}
+
+impl Targets {
+    /// Both hosts supply living enemies in reach. Rune applies damage to the selected group.
+    pub fn select(self, source: &mut crate::runtime::Combatant, enemies: &mut Vec<crate::runtime::Combatant>) {
+        use glam::Vec2;
+        let origin = Vec2::new(source.pos_x, source.pos_z);
+        let forward = Vec2::new(source.dir_x, source.dir_z).normalize_or_zero();
+        match self {
+            Self::Nearby => source.attack_arc = 360.0,
+            Self::Arc => {
+                let edge = (source.attack_arc.to_radians() / 2.0).cos();
+                enemies.retain(|t| {
+                    cone_hit_check(origin, forward, Vec2::new(t.pos_x, t.pos_z), source.attack_range, edge)
+                });
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Outward,
+    Forward,
+}
+
+impl Direction {
+    pub fn knockback(self, offset: glam::Vec2, forward: glam::Vec2, strength: f32, lift: f32) -> glam::Vec3 {
+        let direction = match self {
+            Self::Outward => offset.normalize_or(forward),
+            Self::Forward => forward,
+        };
+        let push = direction * strength;
+        glam::Vec3::new(push.x, lift, push.y)
+    }
 }
 
 /// 2D cone check on XZ plane. Returns true if target is within range and arc.
