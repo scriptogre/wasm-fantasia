@@ -1,0 +1,13 @@
+use gameplay::*;
+
+pub fn on_ability_start(source) {
+    animate(source, "finisher");
+    sound("swoosh", source);
+
+    let targets = targets_in_radius(source.pos_x, source.pos_z, source.attack_range);
+
+    for target in targets {
+        let hit = Hit { damage: source.attack_damage * 2.0, knockback: source.knockback_force * 1.6, is_crit: false };
+        apply_hit(source, target, hit);
+    }
+}

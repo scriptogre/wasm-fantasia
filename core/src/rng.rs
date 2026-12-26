@@ -3,6 +3,27 @@
 //! Both client and server provide the same inputs → same output.
 //! No clock sync needed.
 
+/// Roll for one swing. Prediction and the server share the sequence number, so
+/// the client knows about a crit before the server answers.
+pub fn roll_attack(sequence: u32) -> f32 {
+    let mut hash = (u64::from(sequence) + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    hash = (hash ^ (hash >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    hash = (hash ^ (hash >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((hash ^ (hash >> 31)) >> 40) as f32 / 0x0100_0000 as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spread_crits_across_swings() {
+        let crits = |range: std::ops::Range<u32>| range.filter(|&i| roll_attack(i) < 0.2).count();
+        assert!((150..250).contains(&crits(0..1000)));
+        assert!(crits(0..20) < 12);
+    }
+}
+
 /// Deterministic roll from attacker seed, target seed, and attack sequence number.
 /// Returns a value in [0.0, 1.0).
 pub fn deterministic_roll(attacker_seed: u64, target_seed: u64, attack_seq: u32) -> f32 {

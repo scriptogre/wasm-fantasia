@@ -11,8 +11,23 @@ fn setup_death_screen(
     mut commands: Commands,
     mut next_pause: ResMut<NextState<PauseState>>,
     mut cam: Query<&mut ThirdPersonCamera>,
+    mode: Res<GameMode>,
+    entities: Res<crate::networking::ServerEntityMap>,
+    players: Query<Entity, With<PlayerCtx>>,
 ) {
     next_pause.set(PauseState::Paused);
+    for player in &players {
+        commands.entity(player).remove::<PlayerCtx>();
+    }
+    let kills = entities.local_kills;
+    let goal = game_core::combat::KILL_GOAL;
+    let solo = *mode == GameMode::Singleplayer;
+    let won = solo && kills >= goal;
+    let score = if solo {
+        format!("{kills} / {goal} kills")
+    } else {
+        format!("{kills} kills")
+    };
 
     // Unlock cursor so the player can click UI buttons
     if let Ok(mut cam) = cam.single_mut() {
@@ -40,9 +55,14 @@ fn setup_death_screen(
             BackgroundColor(colors::PAPER),
             children![
                 header(
-                    Props::new("You died").color(colors::ALERT),
+                    if won {
+                        Props::new("Horde cleared")
+                    } else {
+                        Props::new("You died").color(colors::ALERT)
+                    },
                     size::DISPLAY_SIZE
                 ),
+                header(Props::new(score), size::FONT_SIZE),
                 rule(),
                 (
                     Node {
@@ -54,7 +74,8 @@ fn setup_death_screen(
                     },
                     children![
                         btn(
-                            Props::new("Try again").palette_set(PaletteSet::selected()),
+                            Props::new(if won { "Play again" } else { "Try again" })
+                                .palette_set(PaletteSet::selected()),
                             try_again
                         ),
                         btn("Main menu", click_to_menu),

@@ -2,27 +2,25 @@ use super::*;
 use crate::models::combat::{Stat, Stats};
 use crate::player::ControlScheme;
 use crate::player::control::{GroundPoundImpact, GroundPoundState, InputBuffer};
-use crate::scripting::{ActiveAbility, EntityBehaviors, ScriptRegistryRes};
-use bevy_enhanced_input::prelude::{Fire, Start};
+use crate::scripting::{EntityBehaviors, ScriptRegistryRes};
+use avian3d::prelude::LinearVelocity;
+use bevy_enhanced_input::prelude::Fire;
 use bevy_tnua::prelude::TnuaController;
 use game_core::combat::{HitFeedback, defaults, ground_pound};
 use game_core::runtime::types::Combatant as ScriptCombatant;
-use game_core::runtime::{Effect, Intent};
-use std::collections::HashMap;
 
 /// Visual constants for attack effects
-pub const VFX_RANGE: f32 = 2.0;
-pub const VFX_ARC_DEGREES: f32 = 120.0;
+pub const VFX_RANGE: f32 = defaults::ATTACK_RANGE;
+pub const VFX_ARC_DEGREES: f32 = defaults::ATTACK_ARC;
 
 pub fn plugin(app: &mut App) {
-    app.add_observer(handle_attack)
-        .add_observer(handle_airborne_attack)
+    app.add_observer(buffer_attack)
         .add_observer(on_attack_hit)
         .add_observer(on_ground_pound_hit)
         .add_systems(Update, tick_fury.before(tick_attack_state))
         .add_systems(
             Update,
-            (tick_attack_state, process_buffered_attack)
+            (tick_attack_state, start_buffered_attack)
                 .chain()
                 .run_if(in_state(Screen::Gameplay)),
         );
@@ -37,122 +35,59 @@ fn tick_fury(time: Res<Time<Real>>, mut stats: Query<&mut Stats>) {
     }
 }
 
-/// Grounded melee attack — fires continuously while held (`Fire`).
-fn handle_attack(
-    on: On<Fire<Attack>>,
-    mut buffer: ResMut<InputBuffer>,
-    mut query: Query<(&mut AttackState, &TnuaController<ControlScheme>), With<PlayerCombatant>>,
-) {
-    let Ok((mut attack_state, controller)) = query.get_mut(on.context) else {
-        return;
-    };
-
-    let grounded = controller.basis_memory.standing_on_entity().is_some();
-    if !grounded {
-        return;
-    }
-
-    if attack_state.can_attack() {
-        attack_state.start_attack(false);
-    } else {
-        buffer.buffer_attack();
-    }
+/// `Fire` repeats while Attack is held, so holding and tapping both chain swings.
+fn buffer_attack(_: On<Fire<Attack>>, mut buffer: ResMut<InputBuffer>) {
+    buffer.buffer_attack();
 }
 
-/// Airborne attack → ground pound. Only triggers on fresh press (`Start`),
-/// so holding attack on the ground won't instantly ground pound when you jump.
-fn handle_airborne_attack(
-    on: On<Start<Attack>>,
-    mut commands: Commands,
-    query: Query<(&TnuaController<ControlScheme>, Has<GroundPoundState>), With<PlayerCombatant>>,
-) {
-    let Ok((controller, already_pounding)) = query.get(on.context) else {
-        return;
-    };
-
-    let grounded = controller.basis_memory.standing_on_entity().is_some();
-    if grounded || already_pounding {
-        return;
-    }
-
-    commands.entity(on.context).try_insert(GroundPoundState);
-}
-
-/// Execute buffered attack when possible
-fn process_buffered_attack(
+/// Pick an enemy, face it and swing. `movement` closes the distance.
+fn start_buffered_attack(
     mut buffer: ResMut<InputBuffer>,
-    mut query: Query<(&mut AttackState, &TnuaController<ControlScheme>), With<PlayerCombatant>>,
+    mut players: Query<
+        (&mut AttackState, &mut Transform, &TnuaController<ControlScheme>),
+        (With<PlayerCombatant>, Without<Enemy>, Without<GroundPoundState>),
+    >,
+    enemies: Query<(Entity, &Transform), LiveEnemy>,
 ) {
     if buffer.attack.is_none() {
         return;
     }
-
-    let Ok((mut attack_state, controller)) = query.single_mut() else {
+    let Ok((mut attack, mut transform, controller)) = players.single_mut() else {
         return;
     };
-
-    if controller.basis_memory.standing_on_entity().is_some() && attack_state.can_attack() {
-        buffer.attack = None;
-        attack_state.start_attack(false);
+    if attack.is_attacking() || controller.basis_memory.standing_on_entity().is_none() {
+        return;
     }
+    buffer.attack = None;
+    let target = targeting::pick_target(
+        transform.translation,
+        transform.forward().as_vec3(),
+        controller.basis.desired_motion,
+        enemies.iter().map(|(entity, tf)| (entity, tf.translation)),
+    );
+    if let Some((_, enemy)) = target.and_then(|entity| enemies.get(entity).ok()) {
+        let aim = enemy.translation.with_y(transform.translation.y);
+        transform.look_at(aim, Vec3::Y);
+    }
+    attack.start_attack(target);
 }
 
 /// Tick attack state timers and trigger hits based on time (not animation events).
 fn tick_attack_state(
     time: Res<Time>,
-    mut query: Query<(Entity, &mut AttackState, Option<&Stats>)>,
+    mut query: Query<(Entity, &mut AttackState, &Stats, &mut LinearVelocity)>,
     mut commands: Commands,
 ) {
-    for (entity, mut state, stats) in query.iter_mut() {
-        let speed_mult = stats
-            .map(|s| {
-                let speed = s.get(&Stat::AttackSpeed);
-                if speed == 0.0 { 1.0 } else { speed }
-            })
-            .unwrap_or(1.0)
-            .max(0.1);
-
-        let scaled_delta = time.delta().mul_f32(speed_mult);
-        state.cooldown.tick(scaled_delta);
-
-        let dt = time.delta_secs() * speed_mult;
-
-        match &mut state.phase {
-            AttackPhase::Windup {
-                elapsed,
-                total_duration,
-                hit_time,
-            } => {
-                *elapsed += dt;
-
-                if *elapsed >= *hit_time {
-                    commands.trigger(AttackIntent { attacker: entity });
-                    let remaining_duration = *total_duration - *hit_time;
-                    let overshoot = *elapsed - *hit_time;
-                    state.phase = AttackPhase::Recovery {
-                        elapsed: overshoot,
-                        remaining_duration,
-                        total_duration: *total_duration,
-                    };
-                }
+    for (attacker, mut state, stats, mut velocity) in &mut query {
+        if state.is_attacking() && state.advance(time.delta_secs(), stats.get(&Stat::AttackSpeed)) {
+            // Plant the feet, or the dash slides through the enemy.
+            if state.target.is_some() {
+                velocity.0 = Vec3::Y * velocity.y;
             }
-            AttackPhase::Recovery {
-                elapsed,
-                remaining_duration,
-                ..
-            } => {
-                *elapsed += dt;
-                if *elapsed >= *remaining_duration {
-                    state.phase = AttackPhase::Ready;
-                    state.is_crit = false;
-                }
-            }
-            AttackPhase::Ready => {}
+            commands.trigger(AttackIntent { attacker });
         }
     }
 }
-
-// ── Script helpers ───────────────────────────────────────────────
 
 /// Build a `ScriptCombatant` from ECS state.
 fn build_combatant(
@@ -205,322 +140,117 @@ fn stat_from_name(name: &str) -> Stat {
     }
 }
 
-/// Process script intents and effects into Bevy events and stat updates.
-///
-/// Groups `DamageDealt` + `KnockbackApplied` intents per target into single
-/// `DamageDealt` events. Applies `StatSet` intents to the attacker's `Stats`
-/// component. Checks effects for crit VFX indicators.
-/// Returns whether any crit occurred (for attack animation state).
-fn process_script_results(
-    intents: &[Intent],
-    effects: &[Effect],
-    attacker_entity: Entity,
-    origin_pos: Vec3,
-    forward: Vec3,
-    targets: &Query<(Entity, &Transform, &Health), With<Enemy>>,
-    stats: &mut Option<Mut<'_, Stats>>,
-    bevy_commands: &mut Commands,
-) -> bool {
-    let mut any_crit = false;
-    let mut target_hits: HashMap<u64, (f32, f32)> = HashMap::new();
+type Attacker<'a> = (
+    Entity,
+    &'a Transform,
+    &'a Health,
+    &'a mut Stats,
+    &'a AttackState,
+    Option<&'a EntityBehaviors>,
+);
+type Target<'a> = (Entity, &'a Transform, &'a Health);
 
-    for intent in intents {
-        match intent {
-            Intent::FuryHit { entity_id, is_crit } if *entity_id == attacker_entity.to_bits() => {
-                if let Some(s) = stats {
-                    s.fury = game_core::fury::on_hit(s.fury.stacks, *is_crit);
-                }
-            }
-            Intent::DamageDealt { target_id, amount } => {
-                let entry = target_hits.entry(*target_id).or_insert((0.0, 0.0));
-                entry.0 += amount;
-            }
-            Intent::KnockbackApplied { target_id, force } => {
-                let entry = target_hits.entry(*target_id).or_insert((0.0, 0.0));
-                entry.1 = *force;
-            }
-            Intent::StatSet { stat, value, .. } => {
-                if let Some(s) = stats {
-                    s.set(stat_from_name(stat), *value);
-                }
-            }
-            // Other intents (Healed, Killed, etc.) are handled elsewhere.
-            _ => {}
-        }
-    }
-
-    let forward_flat = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
-    let fwd_2d = Vec2::new(forward_flat.x, forward_flat.z);
-
-    for (target_id, (damage, knockback_force)) in &target_hits {
-        let target_entity = Entity::from_bits(*target_id);
-
-        let Ok((_, target_tf, _)) = targets.get(target_entity) else {
-            continue;
-        };
-
-        // Check effects for crit VFX indicator
-        let is_crit = effects.iter().any(|e| {
-            matches!(e, Effect::Vfx { name, target_id: tid }
-                if name == "crit_particles" && tid == target_id)
-        });
-        if is_crit {
-            any_crit = true;
-        }
-
-        let target_pos = target_tf.translation;
-        let to_target = target_pos - origin_pos;
-        let radial_2d = Vec2::new(to_target.x, to_target.z);
-        let radial_dir = radial_2d.normalize_or(fwd_2d);
-
-        let force = game_core::combat::knockback_displacement(
-            radial_dir,
-            fwd_2d,
-            *knockback_force,
-            0.0,
-            0.0,
-        );
-
-        bevy_commands.trigger(DamageDealt {
-            source: attacker_entity,
-            target: target_entity,
-            damage: *damage,
-            force,
-            is_crit,
-            feedback: HitFeedback::standard(is_crit),
-        });
-    }
-
-    any_crit
-}
-
-// ── Melee Attack ─────────────────────────────────────────────────
-
-/// Observer: triggered when attack hit time is reached.
-/// Calls the Rune ability script with behavior hooks and fires [`DamageDealt`] per hit.
 fn on_attack_hit(
     trigger: On<AttackIntent>,
-    mut attackers: Query<
-        (
-            &mut AttackState,
-            &Transform,
-            &Health,
-            Option<&mut Stats>,
-            Option<&EntityBehaviors>,
-            Option<&ActiveAbility>,
-        ),
-        With<PlayerCombatant>,
-    >,
-    targets: Query<(Entity, &Transform, &Health), With<Enemy>>,
-    registry: Option<Res<ScriptRegistryRes>>,
+    mut players: Query<Attacker, With<PlayerCombatant>>,
+    enemies: Query<Target, LiveEnemy>,
+    registry: Res<ScriptRegistryRes>,
     mut commands: Commands,
 ) {
-    let attacker_entity = trigger.event().attacker;
-    let Ok((mut attack_state, transform, health, stats, behaviors, active_ability)) =
-        attackers.get_mut(attacker_entity)
-    else {
-        return;
-    };
-
-    let Some(registry) = registry else {
-        return;
-    };
-
-    let ability_name = active_ability
-        .map(|a| a.0.as_str())
-        .unwrap_or("melee_attack");
-
-    let Some(ability_engine) = registry.0.get(ability_name) else {
-        warn!("No script found for ability '{ability_name}'");
-        return;
-    };
-
-    let attacker_pos = transform.translation;
-    let forward = transform.forward().as_vec3();
-    let attacker_stats = stats.as_ref().map(|s| &**s);
-    let source = build_combatant(attacker_entity, transform, health, attacker_stats);
-
-    // Build target list, filtering out targets too far above/below
-    let vertical_reach = defaults::ATTACK_VERTICAL_REACH;
-    let script_targets: Vec<ScriptCombatant> = targets
-        .iter()
-        .filter(|(_, tf, health)| {
-            let delta = tf.translation - attacker_pos;
-            !health.is_dead()
-                && delta.y.abs() <= vertical_reach
-                && delta.xz().length_squared() <= source.attack_range * source.attack_range
-        })
-        .map(|(e, tf, h)| build_combatant(e, tf, h, None))
-        .collect();
-
-    let behavior_names = behaviors.map(|b| b.0.clone()).unwrap_or_default();
-
-    let (intents, effects) = match ability_engine.call_ability_with_behaviors(
-        "on_ability_start",
-        source,
-        script_targets,
-        rand::random(),
-        registry.0.clone(),
-        behavior_names,
-    ) {
-        Ok(result) => result,
-        Err(e) => {
-            warn!("Ability script '{ability_name}' failed: {e}");
-            return;
-        }
-    };
-
-    let mut stats_mut = stats;
-    let any_crit = process_script_results(
-        &intents,
-        &effects,
-        attacker_entity,
-        attacker_pos,
-        forward,
-        &targets,
-        &mut stats_mut,
-        &mut commands,
-    );
-
-    attack_state.is_crit = any_crit;
+    if let Ok(player) = players.get_mut(trigger.attacker) {
+        predict_attack(player, None, &enemies, &registry, &mut commands);
+    }
 }
 
-// ── Ground Pound AOE ─────────────────────────────────────────────
-
-/// Observer: ground pound landed — runs the ground_pound Rune script for AOE damage.
 fn on_ground_pound_hit(
     trigger: On<GroundPoundImpact>,
-    mut attackers: Query<
-        (
-            Entity,
-            &Transform,
-            &Health,
-            Option<&mut Stats>,
-            Option<&EntityBehaviors>,
-        ),
-        With<PlayerCombatant>,
-    >,
-    targets: Query<(Entity, &Transform, &Health), With<Enemy>>,
-    registry: Option<Res<ScriptRegistryRes>>,
+    mut players: Query<Attacker, With<PlayerCombatant>>,
+    enemies: Query<Target, LiveEnemy>,
+    registry: Res<ScriptRegistryRes>,
     mut commands: Commands,
 ) {
-    let Ok((attacker_entity, transform, health, mut stats, behaviors)) = attackers.single_mut()
-    else {
-        return;
+    if let Ok(player) = players.single_mut() {
+        predict_attack(
+            player,
+            Some(trigger.position),
+            &enemies,
+            &registry,
+            &mut commands,
+        );
+    }
+}
+
+fn predict_attack(
+    player: bevy::ecs::query::QueryItem<'_, '_, Attacker<'_>>,
+    impact: Option<Vec3>,
+    enemies: &Query<Target, LiveEnemy>,
+    registry: &ScriptRegistryRes,
+    commands: &mut Commands,
+) {
+    let (attacker, transform, health, mut stats, attack, behaviors) = player;
+    let mut source = build_combatant(attacker, transform, health, Some(&stats));
+    let (ability, launch) = if let Some(pos) = impact {
+        source.pos_x = pos.x;
+        source.pos_y = pos.y;
+        source.pos_z = pos.z;
+        source.attack_range = ground_pound::RADIUS;
+        source.attack_arc = 360.0;
+        ("ground_pound", ground_pound::LAUNCH)
+    } else {
+        let swing = attack.step().swing();
+        source.attack_range *= swing.reach;
+        (swing.ability, swing.launch)
     };
-
-    let Some(registry) = registry else {
-        return;
-    };
-
-    let Some(ability_engine) = registry.0.get("ground_pound") else {
-        warn!("No script found for ability 'ground_pound'");
-        return;
-    };
-
-    let impact_pos = trigger.event().position;
-    let forward = transform.forward().as_vec3();
-
-    // Build source combatant at the impact position
-    let mut source = build_combatant(attacker_entity, transform, health, stats.as_deref());
-    source.pos_x = impact_pos.x;
-    source.pos_y = impact_pos.y;
-    source.pos_z = impact_pos.z;
-
-    // Gather all enemies as potential targets (the script handles radius filtering)
-    let vertical_reach = defaults::ATTACK_VERTICAL_REACH;
-    let script_targets: Vec<ScriptCombatant> = targets
+    let origin = impact.unwrap_or(transform.translation);
+    let forward = transform.forward().xz().normalize_or_zero();
+    let powered = impact.is_some() || attack.step() == game_core::combat::ComboStep::Finisher;
+    let targets = enemies
         .iter()
-        .filter(|(_, tf, _)| (tf.translation.y - impact_pos.y).abs() <= vertical_reach)
-        .map(|(e, tf, h)| build_combatant(e, tf, h, None))
+        .filter(|(_, tf, hp)| {
+            let p = tf.translation;
+            !hp.is_dead() && source.can_reach(p.x, p.y, p.z)
+        })
+        .map(|(e, tf, hp)| build_combatant(e, tf, hp, None))
         .collect();
-
-    if script_targets.is_empty() {
-        return;
+    let behaviors = behaviors.map(|b| b.0.clone()).unwrap_or_default();
+    let result =
+        match registry
+            .0
+            .resolve_attack(
+                ability,
+                source,
+                targets,
+                behaviors,
+                game_core::rng::roll_attack(attack.attack_count),
+            )
+        {
+            Ok(result) => result,
+            Err(e) => {
+                warn!("Rune attack failed: {e}");
+                return;
+            }
+        };
+    if let Some(fury) = result.fury {
+        stats.fury = fury;
     }
-
-    let behavior_names = behaviors.map(|b| b.0.clone()).unwrap_or_default();
-
-    let (intents, effects) = match ability_engine.call_ability_with_behaviors(
-        "on_ability_start",
-        source,
-        script_targets,
-        rand::random(),
-        registry.0.clone(),
-        behavior_names,
-    ) {
-        Ok(result) => result,
-        Err(e) => {
-            warn!("Ground pound script failed: {e}");
-            return;
-        }
-    };
-
-    // For ground pound, knockback is radial from impact center.
-    // We reuse process_script_results but with impact_pos as origin
-    // and forward as the fallback direction. The knockback_displacement
-    // in process_script_results uses (radial_dir, fwd_2d) which gives
-    // correct radial push for ground pound since each target's radial
-    // direction is computed from impact_pos.
-    //
-    // NOTE: Ground pound also applies vertical launch via ground_pound::LAUNCH,
-    // so we handle it inline to pass the launch parameter.
-    let forward_flat = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
-    let forward_xz = Vec2::new(forward_flat.x, forward_flat.z);
-
-    let mut target_hits: HashMap<u64, (f32, f32)> = HashMap::new();
-
-    for intent in &intents {
-        match intent {
-            Intent::FuryHit { entity_id, is_crit } if *entity_id == attacker_entity.to_bits() => {
-                if let Some(s) = &mut stats {
-                    s.fury = game_core::fury::on_hit(s.fury.stacks, *is_crit);
-                }
-            }
-            Intent::DamageDealt { target_id, amount } => {
-                let entry = target_hits.entry(*target_id).or_insert((0.0, 0.0));
-                entry.0 += amount;
-            }
-            Intent::KnockbackApplied { target_id, force } => {
-                let entry = target_hits.entry(*target_id).or_insert((0.0, 0.0));
-                entry.1 = *force;
-            }
-            _ => {}
-        }
+    for (name, value) in result.stats {
+        stats.set(stat_from_name(&name), value);
     }
-
-    for (target_id, (damage, knockback_force)) in &target_hits {
-        let target_entity = Entity::from_bits(*target_id);
-
-        let Ok((_, target_tf, _)) = targets.get(target_entity) else {
+    for (id, hit) in result.hits {
+        let target = Entity::from_bits(id);
+        let Ok((_, tf, _)) = enemies.get(target) else {
             continue;
         };
-
-        let is_crit = effects.iter().any(|e| {
-            matches!(e, Effect::Vfx { name, target_id: tid }
-                if name == "crit_particles" && tid == target_id)
-        });
-
-        let target_pos = target_tf.translation;
-        let to_target = target_pos - impact_pos;
-        let radial_2d = Vec2::new(to_target.x, to_target.z);
-        let radial_dir = radial_2d.normalize_or(forward_xz);
-
-        let force = game_core::combat::knockback_displacement(
-            radial_dir,
-            radial_dir, // push direction = radial (outward from center)
-            *knockback_force,
-            0.0,
-            ground_pound::LAUNCH,
-        );
-
+        let radial = (tf.translation - origin).xz().normalize_or(forward);
+        let force =
+            game_core::combat::knockback_displacement(radial, forward, hit.knockback, 0.0, launch);
         commands.trigger(DamageDealt {
-            source: attacker_entity,
-            target: target_entity,
-            damage: *damage,
+            source: attacker,
+            target,
+            damage: hit.damage,
             force,
-            is_crit,
-            feedback: HitFeedback::standard(is_crit),
+            is_crit: hit.is_crit,
+            feedback: HitFeedback::standard(hit.is_crit || powered),
         });
     }
 }
@@ -550,11 +280,13 @@ mod tests {
             .insert_resource(Time::<Real>::default())
             .add_observer(on_attack_hit)
             .add_systems(Update, tick_fury);
+        let mut jab = AttackState::default();
+        jab.start_attack(None);
         let attacker = app
             .world_mut()
             .spawn((
                 PlayerCombatant,
-                AttackState::default(),
+                jab,
                 Transform::default(),
                 Health::new(100.0),
                 Stats::new().with(Stat::AttackSpeed, 1.5),

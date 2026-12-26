@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 
-use game_client_models::{GameplayCleanup, Screen, ServerTarget, is_entering_connecting, is_entering_game_over};
+use game_client_models::{InRun, Screen, ServerTarget};
 
 pub mod combat;
 mod connection;
@@ -64,18 +64,12 @@ fn default_uri() -> String {
             }) {
                 return uri;
             }
-            if let Some(host) = location.hostname().ok().filter(|h| !h.is_empty()) {
-                let scheme = match location.protocol().ok().as_deref() {
-                    Some("https:") => "wss",
-                    _ => "ws",
-                };
-                // HTTPS (production): use default port 443 — Caddy routes
-                // /database/* to SpacetimeDB on the same domain.
-                // HTTP (dev): SpacetimeDB runs on port 3000 locally.
-                return match scheme {
-                    "wss" => format!("wss://{host}"),
-                    _ => format!("ws://{host}:3000"),
-                };
+            if location.protocol().as_deref() == Ok("https:") {
+                if let Ok(host) = location.host() {
+                    return format!("wss://{host}");
+                }
+            } else if let Ok(host) = location.hostname() {
+                return format!("ws://{host}:3000");
             }
         }
     }
@@ -122,34 +116,16 @@ impl Plugin for NetworkingPlugin {
                 connection::cleanup_connecting_exit,
             )
             .add_systems(
-                OnExit(Screen::Gameplay),
+                OnExit(InRun),
                 (
                     (
                         connection::disconnect_from_spacetimedb,
                         connection::remove_server_target,
                     )
                         .run_if(is_server_connected)
-                        .run_if(not(is_entering_game_over)),
-                    reconcile::reset_entity_map
-                        .run_if(not(is_entering_game_over)),
-                )
-                    .before(GameplayCleanup),
-            )
-            .add_systems(
-                OnExit(Screen::GameOver),
-                (
-                    // On restart (→ Connecting), on_restart_run already disconnected
-                    // and we need ServerTarget + GameMode to survive for reconnection.
-                    // On quit (→ Title), run full networking teardown.
-                    (
-                        connection::disconnect_from_spacetimedb,
-                        connection::remove_server_target,
-                    )
-                        .run_if(is_server_connected)
-                        .run_if(not(is_entering_connecting)),
+                        .run_if(not(in_state(Screen::Connecting))),
                     reconcile::reset_entity_map,
-                )
-                    .before(GameplayCleanup),
+                ),
             );
 
         app.add_observer(combat::send_attack_to_server)

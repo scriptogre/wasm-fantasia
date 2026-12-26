@@ -24,6 +24,7 @@ pub fn plugin(app: &mut App) {
 fn setup_animus_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut grids: ResMut<Assets<GizmoAsset>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Large floor plane
@@ -40,6 +41,7 @@ fn setup_animus_scene(
 
     // Spawn floor with collision
     commands.spawn((
+        DespawnOnExit(InRun),
         Name::new("AnimusFloor"),
         Mesh3d(floor_mesh),
         MeshMaterial3d(floor_material),
@@ -49,46 +51,25 @@ fn setup_animus_scene(
         CollisionLayers::new(GameLayer::Environment, LayerMask::ALL),
     ));
 
-    // Grid lines - much larger extent for "infinite" feel
-    let grid_color = ui::colors::NEUTRAL900;
-    let grid_material = materials.add(StandardMaterial {
-        base_color: grid_color,
-        emissive: LinearRgba::from(grid_color),
-        unlit: true,
-        ..default()
-    });
-
-    let line_thickness = 0.025;
-    let grid_spacing = 2.0;
-
-    // Smaller grid for WASM to avoid OOM
-    #[cfg(target_arch = "wasm32")]
-    let grid_extent = 60.0;
-    #[cfg(not(target_arch = "wasm32"))]
-    let grid_extent = 200.0;
-
-    let num_lines = (grid_extent / grid_spacing) as i32;
-
-    let line_mesh = meshes.add(Cuboid::new(line_thickness, 0.001, grid_extent * 2.0));
-    let line_mesh_z = meshes.add(Cuboid::new(grid_extent * 2.0, 0.001, line_thickness));
-
-    for i in (-num_lines)..=num_lines {
-        let offset = i as f32 * grid_spacing;
-
-        // Lines along X axis
-        commands.spawn((
-            Mesh3d(line_mesh.clone()),
-            MeshMaterial3d(grid_material.clone()),
-            Transform::from_translation(Vec3::new(offset, 0.005, 0.0)),
-        ));
-
-        // Lines along Z axis
-        commands.spawn((
-            Mesh3d(line_mesh_z.clone()),
-            MeshMaterial3d(grid_material.clone()),
-            Transform::from_translation(Vec3::new(0.0, 0.005, offset)),
-        ));
-    }
+    let mut grid = GizmoAsset::new();
+    grid.grid(
+        Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+        UVec2::splat(200),
+        Vec2::splat(2.0),
+        colors::NEUTRAL900,
+    );
+    commands.spawn((
+        DespawnOnExit(InRun),
+        Gizmo {
+            handle: grids.add(grid),
+            line_config: GizmoLineConfig {
+                width: 1.0,
+                ..default()
+            },
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.005, 0.0),
+    ));
 
     commands.insert_resource(GlobalAmbientLight {
         color: Color::WHITE,
@@ -97,10 +78,11 @@ fn setup_animus_scene(
     });
 
     commands.spawn((
+        DespawnOnExit(InRun),
         DirectionalLight {
             color: Color::WHITE,
             illuminance: 4000.0,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         },
         CascadeShadowConfigBuilder {

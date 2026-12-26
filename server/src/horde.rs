@@ -25,16 +25,6 @@ pub fn start_horde(ctx: &spacetimedb::ReducerContext, world_id: u32) {
     }
 }
 
-/// Deactivate horde spawning for a world.
-pub fn stop_horde(ctx: &spacetimedb::ReducerContext, world_id: u32) {
-    if let Some(state) = ctx.db.horde_state().world_id().find(world_id) {
-        ctx.db.horde_state().world_id().update(HordeState {
-            active: false,
-            ..state
-        });
-    }
-}
-
 /// Advance the horde spawner for one tick, spawning enemies as needed.
 ///
 /// `enemy_count` is passed in from the caller (game_tick) to avoid a redundant
@@ -46,6 +36,15 @@ pub fn tick_horde(
     players: &[Player],
     enemy_count: usize,
 ) {
+    if world_id != 0 {
+        // Start the next wave before the last bodies drop, so the fight never stalls.
+        if enemy_count <= 2 {
+            if let Some(player) = players.first() {
+                spawn_wave(ctx, player, enemy_count as u32);
+            }
+        }
+        return;
+    }
     let Some(state) = ctx.db.horde_state().world_id().find(world_id) else {
         return;
     };
@@ -121,28 +120,7 @@ pub fn tick_horde(
         let radius = SPAWN_RADIUS_MIN
             + ((h >> 16) & 0xFFFF) as f32 / 65535.0 * (SPAWN_RADIUS_MAX - SPAWN_RADIUS_MIN);
 
-        let stats = enemy_defaults(enemy_type);
-
-        ctx.db.enemy().insert(Enemy {
-            id: 0,
-            enemy_type,
-            world_id,
-            x: player.x + angle.cos() * radius,
-            y: defaults::ENEMY_SPAWN_Y,
-            z: player.z + angle.sin() * radius,
-            rotation_y: 0.0,
-            velocity_x: 0.0,
-            velocity_y: 0.0,
-            velocity_z: 0.0,
-            animation_state: EnemyBehaviorKind::IDLE,
-            state_start_time: 0,
-            health: stats.health,
-            max_health: stats.health,
-            attack_damage: stats.damage,
-            attack_range: stats.attack_range,
-            attack_speed: stats.attack_speed,
-            last_attack_time: 0,
-        });
+        spawn_enemy(ctx, player, enemy_type, angle, radius);
 
         spawn_index += 1;
     }
@@ -153,4 +131,64 @@ pub fn tick_horde(
         elapsed_secs: elapsed,
         spawn_accumulator: accumulator,
     });
+}
+
+pub fn spawn_enemy(
+    ctx: &spacetimedb::ReducerContext,
+    player: &Player,
+    enemy_type: u8,
+    angle: f32,
+    radius: f32,
+) {
+    let mut stats = enemy_defaults(enemy_type);
+    if player.world_id != 0 {
+        stats.health = match enemy_type {
+            enemy_types::FAST => 25.0,
+            enemy_types::BRUTE => 125.0,
+            _ => 50.0,
+        };
+    }
+
+    ctx.db.enemy().insert(Enemy {
+        id: 0,
+        enemy_type,
+        world_id: player.world_id,
+        x: player.x + angle.cos() * radius,
+        y: defaults::ENEMY_SPAWN_Y,
+        z: player.z + angle.sin() * radius,
+        // Face the player.
+        rotation_y: angle.cos().atan2(angle.sin()),
+        velocity_x: 0.0,
+        velocity_y: 0.0,
+        velocity_z: 0.0,
+        animation_state: EnemyBehaviorKind::IDLE,
+        state_start_time: 0,
+        health: stats.health,
+        max_health: stats.health,
+        attack_damage: stats.damage,
+        attack_range: stats.attack_range,
+        attack_speed: stats.attack_speed,
+        last_attack_time: 0,
+    });
+}
+
+fn spawn_wave(ctx: &spacetimedb::ReducerContext, player: &Player, alive: u32) {
+    let Some((wave, count)) = game_core::combat::next_wave(player.kills + alive) else {
+        return;
+    };
+    let (spread, near) = match wave {
+        1 => (1.6, 5.0),
+        2 => (4.0, 8.0),
+        _ => (std::f32::consts::TAU, 8.0),
+    };
+    for i in 0..count {
+        let kind = match (wave, i % 4) {
+            (3, 1) => enemy_types::BRUTE,
+            (2 | 3, 0) => enemy_types::FAST,
+            _ => enemy_types::BASIC,
+        };
+        let offset = (i as f32 + 0.5) / count as f32 - 0.5;
+        let angle = -std::f32::consts::FRAC_PI_2 - player.rotation_y + offset * spread;
+        spawn_enemy(ctx, player, kind, angle, near + (i % 3) as f32 * 1.5);
+    }
 }

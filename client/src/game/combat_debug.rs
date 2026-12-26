@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use crate::combat::{DamageDealt, Died, Enemy, Health, PlayerCombatant};
 use crate::models::combat::{Stat, Stats};
-use crate::models::{PauseState, Player as LocalPlayer, Screen, Session};
+use crate::models::{InRun, PauseState, Player as LocalPlayer, Screen, Session};
 use crate::networking::ServerDiagnostics;
 use crate::ui::{colors, fonts, size};
 
@@ -106,6 +106,7 @@ pub fn plugin(app: &mut App) {
 
 fn spawn_panel(mut commands: Commands) {
     commands.spawn((
+        DespawnOnExit(InRun),
         DebugPanel,
         Node {
             position_type: PositionType::Absolute,
@@ -240,9 +241,9 @@ fn spawn_title(commands: &mut Commands, panel: Entity, text: impl Into<String>) 
         ChildOf(panel),
         Text::new(text),
         TextFont {
-            font: fonts::SEMIBOLD,
+            font: fonts::SEMIBOLD.into(),
             weight: bevy::text::FontWeight::SEMIBOLD,
-            font_size: size::CAPTION_SIZE,
+            font_size: (size::CAPTION_SIZE).into(),
             ..default()
         },
         TextColor(colors::INK),
@@ -255,7 +256,7 @@ fn spawn_body(commands: &mut Commands, panel: Entity, text: impl Into<String>) {
         ChildOf(panel),
         Text::new(text),
         TextFont {
-            font_size: 14.0,
+            font_size: (14.0).into(),
             ..default()
         },
         TextColor(colors::INK_SOFT),

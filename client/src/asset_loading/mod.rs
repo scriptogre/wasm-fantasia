@@ -3,17 +3,16 @@ use bevy::asset::Asset;
 use bevy::gltf::{GltfLoaderSettings, convert_coordinates::GltfConvertCoordinates};
 use bevy_open_vat::prelude::RemapInfo;
 use bevy_seedling::sample::AudioSample;
-use bevy_shuffle_bag::ShuffleBag;
+use rand::seq::SliceRandom;
 
-mod ron;
+use bevy_common_assets::ron::RonAssetPlugin;
 mod tracking;
-pub use ron::*;
 pub use tracking::*;
 
 pub fn plugin(app: &mut App) {
     // start asset loading
     app.add_plugins(tracking::plugin)
-        .add_plugins(RonAssetPlugin::<Config>::default())
+        .add_plugins(RonAssetPlugin::<Config>::new(&["ron"]))
         .load_resource_from_path::<Config>("config.ron")
         .load_resource::<Models>()
         .load_resource::<AudioSources>();
@@ -40,17 +39,38 @@ impl FromWorld for Models {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>();
         Self {
-            player: assets.load_with_settings(PLAYER_MODEL, |s: &mut GltfLoaderSettings| {
-                s.convert_coordinates = Some(GltfConvertCoordinates {
-                    rotate_scene_entity: true,
-                    rotate_meshes: false,
-                });
-            }),
+            player: assets
+                .load_builder()
+                .with_settings(|s: &mut GltfLoaderSettings| {
+                    s.convert_coordinates = Some(GltfConvertCoordinates {
+                        rotate_scene_entity: true,
+                        rotate_meshes: false,
+                    });
+                })
+                .load(PLAYER_MODEL),
             scene: assets.load("models/scene.glb"),
             enemy_scene: assets.load("models/zombie_vat/zombie.glb"),
             enemy_vat_texture: assets.load("models/zombie_vat/zombie_vat.exr"),
             enemy_remap_info: assets.load("models/zombie_vat/zombie-remap_info.json"),
         }
+    }
+}
+
+#[derive(Clone, Reflect, bevy::asset::VisitAssetDependencies)]
+pub struct Footsteps {
+    #[dependency]
+    clips: Vec<Handle<AudioSample>>,
+    next: usize,
+}
+
+impl Footsteps {
+    pub fn pick(&mut self, rng: &mut impl rand::Rng) -> &Handle<AudioSample> {
+        if self.next == 0 {
+            self.clips.shuffle(rng);
+        }
+        let clip = &self.clips[self.next];
+        self.next = (self.next + 1) % self.clips.len();
+        clip
     }
 }
 
@@ -63,19 +83,15 @@ pub struct AudioSources {
     #[dependency]
     pub press: Handle<AudioSample>,
     #[dependency]
-    pub steps: ShuffleBag<Handle<AudioSample>>,
+    pub steps: Footsteps,
     #[dependency]
-    pub jog_steps: ShuffleBag<Handle<AudioSample>>,
+    pub jog_steps: Footsteps,
     #[dependency]
-    pub sprint_steps: ShuffleBag<Handle<AudioSample>>,
+    pub sprint_steps: Footsteps,
     #[dependency]
-    pub punches: ShuffleBag<Handle<AudioSample>>,
-
-    // music
+    pub punch: Handle<AudioSample>,
     #[dependency]
-    pub explore: ShuffleBag<Handle<AudioSample>>,
-    #[dependency]
-    pub combat: ShuffleBag<Handle<AudioSample>>,
+    pub music: Handle<AudioSample>,
 }
 
 impl AudioSources {
@@ -103,35 +119,23 @@ impl AudioSources {
         "audio/sfx/sprint_step4.ogg",
         "audio/sfx/sprint_step5.ogg",
     ];
-    pub const PUNCHES: &[&'static str] = &["audio/sfx/punch.wav"];
+    pub const PUNCH: &'static str = "audio/sfx/punch.wav";
     pub const GAMEPLAY: &'static str = "audio/music/embrace-the-fight.ogg";
 }
 
 impl FromWorld for AudioSources {
     fn from_world(world: &mut World) -> Self {
-        let mut rng = rand::rng();
         let a = world.resource::<AssetServer>();
-
-        let steps = Self::STEPS.iter().map(|p| a.load(*p)).collect::<Vec<_>>();
-        let jog_steps = Self::JOG_STEPS
-            .iter()
-            .map(|p| a.load(*p))
-            .collect::<Vec<_>>();
-        let sprint_steps = Self::SPRINT_STEPS
-            .iter()
-            .map(|p| a.load(*p))
-            .collect::<Vec<_>>();
-        let punches = Self::PUNCHES.iter().map(|p| a.load(*p)).collect::<Vec<_>>();
-        let gameplay: Handle<AudioSample> = a.load(Self::GAMEPLAY);
-
+        let footsteps = |paths: &[&'static str]| Footsteps {
+            clips: paths.iter().map(|p| a.load(*p)).collect(),
+            next: 0,
+        };
         Self {
-            steps: ShuffleBag::try_new(steps, &mut rng).unwrap(),
-            jog_steps: ShuffleBag::try_new(jog_steps, &mut rng).unwrap(),
-            sprint_steps: ShuffleBag::try_new(sprint_steps, &mut rng).unwrap(),
-            punches: ShuffleBag::try_new(punches, &mut rng).unwrap(),
-            // Same track for both moods
-            combat: ShuffleBag::try_new(vec![gameplay.clone()], &mut rng).unwrap(),
-            explore: ShuffleBag::try_new(vec![gameplay], &mut rng).unwrap(),
+            steps: footsteps(Self::STEPS),
+            jog_steps: footsteps(Self::JOG_STEPS),
+            sprint_steps: footsteps(Self::SPRINT_STEPS),
+            punch: a.load(Self::PUNCH),
+            music: a.load(Self::GAMEPLAY),
             hover: a.load(Self::BTN_HOVER),
             press: a.load(Self::BTN_PRESS),
         }

@@ -32,6 +32,15 @@ use ui::*;
 fn main() {
     let mut app = App::new();
 
+    #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+    app.register_asset_source(
+        "runes",
+        bevy::asset::io::AssetSourceBuilder::platform_default(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../core/runes"),
+            None,
+        ),
+    );
+
     let window = WindowPlugin {
         primary_window: Some(Window {
             title: "WASM Fantasia".to_string(),
@@ -57,22 +66,22 @@ fn main() {
     // Bevy's default only requests BROWSER_WEBGPU when the webgpu feature is enabled, which breaks Firefox.
     #[cfg(target_arch = "wasm32")]
     let render = bevy::render::RenderPlugin {
-        render_creation: RenderCreation::Automatic(WgpuSettings {
+        render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
             backends: Some(
                 bevy::render::settings::Backends::BROWSER_WEBGPU
                     | bevy::render::settings::Backends::GL,
             ),
             ..default()
-        }),
+        })),
         ..default()
     };
     #[cfg(not(target_arch = "wasm32"))]
     let render = bevy::render::RenderPlugin {
-        render_creation: RenderCreation::Automatic(WgpuSettings {
+        render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
             features: bevy::render::settings::WgpuFeatures::TIMESTAMP_QUERY
                 | bevy::render::settings::WgpuFeatures::TIMESTAMP_QUERY_INSIDE_ENCODERS,
             ..default()
-        }),
+        })),
         ..default()
     };
 
@@ -113,10 +122,10 @@ fn main() {
     app.add_plugins(networking::NetworkingPlugin);
 
     // Embedded so text never waits on an asset fetch; Regular replaces the default font
-    let font = |bytes: &[u8], _path: String| Font::try_from_bytes(bytes.to_vec()).unwrap();
+    let font = |bytes: &[u8], _path: String| Font::from_bytes(bytes.to_vec());
     load_internal_binary_asset!(
         app,
-        TextFont::default().font,
+        Handle::<Font>::default(),
         "../assets/fonts/IBMPlexSans-Regular.ttf",
         font
     );

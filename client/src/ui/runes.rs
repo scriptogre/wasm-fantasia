@@ -24,8 +24,8 @@ pub(super) fn plugin(app: &mut App) {
             Update,
             populate_runes.run_if(
                 resource_changed::<SelectedRune>
-                    .or(any_match_filter::<Added<RunesContent>>)
-                    .or(resource_changed::<ScriptRegistryRes>),
+                    .or_else(any_match_filter::<Added<RunesContent>>)
+                    .or_else(resource_changed::<ScriptRegistryRes>),
             ),
         );
 }
@@ -71,9 +71,9 @@ fn build_term(id: &'static str, selected: bool, ability: bool) -> impl Bundle {
     let mut props = Props::new(script.title)
         .icon(script.icon)
         .font(TextFont {
-            font: fonts::SEMIBOLD,
+            font: fonts::SEMIBOLD.into(),
             weight: bevy::text::FontWeight::SEMIBOLD,
-            font_size: if ability { 17.0 } else { 16.0 },
+            font_size: (if ability { 17.0 } else { 16.0 }).into(),
             ..default()
         })
         .palette_set(palette);
@@ -134,8 +134,8 @@ fn build_trigger(hook: &'static str) -> impl Bundle {
                 children![label(
                     Props::new(text).font_size(13.0).color(colors::INK_SOFT)
                 )],
-                observe(move |on: On<Pointer<Over>>, mut commands: Commands| {
-                    if !matches!(on.pointer_id, bevy::picking::pointer::PointerId::Touch(_)) {
+                observe(move |on: On<PointerOver>, mut commands: Commands| {
+                    if !matches!(on.pointer.id, bevy::picking::pointer::PointerId::Touch(_)) {
                         show_tooltip(on.entity, help, &mut commands);
                     }
                 }),
@@ -152,7 +152,7 @@ fn build_trigger(hook: &'static str) -> impl Bundle {
                     }
                 ),
                 observe(
-                    |_: On<Pointer<Out>>,
+                    |_: On<PointerOut>,
                      tips: Query<Entity, With<RuneTooltip>>,
                      mut commands: Commands| {
                         for entity in &tips {

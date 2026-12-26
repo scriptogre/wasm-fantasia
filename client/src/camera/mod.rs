@@ -1,10 +1,12 @@
 use crate::*;
 #[cfg(not(target_arch = "wasm32"))]
-use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::{
-    core_pipeline::prepass::DeferredPrepass,
-    pbr::{DefaultOpaqueRendererMethod, DistanceFog, FogFalloff},
-    render::view::Hdr,
+    anti_alias::taa::TemporalAntiAliasing, core_pipeline::prepass::DeferredPrepass,
+    pbr::DefaultOpaqueRendererMethod,
+};
+use bevy::{
+    camera::Hdr,
+    pbr::{DistanceFog, FogFalloff},
 };
 
 mod juice;
@@ -20,7 +22,6 @@ pub fn plugin(app: &mut App) {
 }
 
 pub fn spawn_camera(mut commands: Commands) {
-    // Fog distance matches grid size (smaller for WASM)
     #[cfg(target_arch = "wasm32")]
     let fog_falloff = FogFalloff::Linear {
         start: 25.0,
@@ -32,13 +33,15 @@ pub fn spawn_camera(mut commands: Commands) {
         end: 150.0,
     };
 
-    let mut cam = commands.spawn((
+    commands.spawn((
         SceneCamera,
         IsDefaultUiCamera,
         Camera3d::default(),
         Camera::default(),
         Transform::from_xyz(100., 50., 100.).looking_at(Vec3::ZERO, Vec3::Y),
         Hdr,
+        #[cfg(not(target_arch = "wasm32"))]
+        (DeferredPrepass, TemporalAntiAliasing::default()),
         // Fog to fade grid into void at distance - creates infinite feel
         DistanceFog {
             color: colors::VOID,
@@ -46,8 +49,4 @@ pub fn spawn_camera(mut commands: Commands) {
             ..default()
         },
     ));
-
-    // TAA and deferred prepass require features unavailable on WebGL2
-    #[cfg(not(target_arch = "wasm32"))]
-    cam.insert((DeferredPrepass, TemporalAntiAliasing::default()));
 }

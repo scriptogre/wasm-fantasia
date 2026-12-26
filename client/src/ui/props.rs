@@ -43,7 +43,7 @@ impl Props {
     }
     pub fn font_size(mut self, s: f32) -> Self {
         if let WidgetContent::Text(ref mut t) = self.content {
-            t.font.font_size = s;
+            t.font.font_size = s.into();
         }
         self
     }

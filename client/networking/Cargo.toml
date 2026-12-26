@@ -10,7 +10,7 @@ web = []
 game-client-models = { path = "../models" }
 game-core = { path = "../../core" }
 spacetimedb-sdk = "=2.2.0"
-bevy = { version = "^0.18", default-features = false }
+bevy.workspace = true
 web-time = "1.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

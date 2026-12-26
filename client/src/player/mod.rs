@@ -2,10 +2,10 @@ use crate::combat::{AttackState, Combatant, Health, PlayerCombatant};
 use crate::models::combat::{Stat, Stats};
 use crate::models::player::{JOG_FOOT_CONTACTS, SPRINT_FOOT_CONTACTS};
 use crate::scene::GameLayer;
-use crate::scripting::{ActiveAbility, EntityBehaviors};
+use crate::scripting::EntityBehaviors;
 use crate::*;
 use avian3d::prelude::*;
-use bevy::scene::SceneInstanceReady;
+use bevy::world_serialization::WorldInstanceReady;
 use bevy_enhanced_input::prelude::*;
 use bevy_third_person_camera::*;
 use bevy_tnua::TnuaAnimatingState;
@@ -91,7 +91,7 @@ pub fn spawn_player(
         return Ok(());
     };
 
-    let mesh = SceneRoot(gltf.scenes[0].clone());
+    let mesh = WorldAssetRoot(gltf.scenes[0].clone());
     let pos = Vec3::from(cfg.player.spawn_pos);
     let pos = Transform::from_translation(pos);
     let player = Player {
@@ -103,6 +103,7 @@ pub fn spawn_player(
 
     commands
         .spawn((
+            DespawnOnExit(InRun),
             pos,
             player,
             ThirdPersonCameraTarget,
@@ -172,12 +173,12 @@ pub fn spawn_player(
             // other player related components
             (
                 control::AirborneTracker::default(),
-                InheritedVisibility::default(), // silence the warning because of adding SceneRoot as a child
+                InheritedVisibility::default(), // silence the warning because of adding WorldAssetRoot as a child
             ),
             // combat components
             (
                 Health::new(100.0),
-                AttackState::new(0.15), // Fast attack chaining
+                AttackState::default(),
                 Combatant,
                 PlayerCombatant,
             ),
@@ -192,14 +193,13 @@ pub fn spawn_player(
                 .with(Stat::AttackArc, defaults::ATTACK_ARC)
                 .with(Stat::CritChance, defaults::CRIT_CHANCE)
                 .with(Stat::CritMultiplier, defaults::CRIT_MULTIPLIER),
-            // Rune scripting: behavior hooks + active ability
+            // Rune scripting: behavior hooks
             EntityBehaviors(
                 game_core::runtime::registry::DEFAULT_BEHAVIORS
                     .iter()
                     .map(|id| (*id).into())
                     .collect(),
             ),
-            ActiveAbility(game_core::runtime::registry::DEFAULT_ABILITIES[0].into()),
         ))
         // spawn character mesh as child to adjust mesh position relative to the player origin
         .with_children(|parent| {
@@ -244,7 +244,7 @@ fn sync_debug_colliders(
     }
 }
 
-fn player_post_spawn(on: On<Add, Player>, mut players: Query<&mut Player>) {
+fn player_post_spawn(on: On<Add<Player>>, mut players: Query<&mut Player>) {
     if let Ok(mut p) = players.get_mut(on.entity) {
         p.id = on.entity; // update player id with spawned entity
     }
@@ -270,7 +270,7 @@ struct RemotePlayerAnimations {
 const ATTACK_ANIMATION_DURATION: f32 = 0.4;
 
 fn on_remote_player_added(
-    on: On<Add, RemotePlayer>,
+    on: On<Add<RemotePlayer>>,
     cfg: Res<Config>,
     models: Res<Models>,
     gltf_assets: Res<Assets<Gltf>>,
@@ -290,7 +290,7 @@ fn on_remote_player_added(
         return;
     };
 
-    let scene = SceneRoot(gltf.scenes[0].clone());
+    let scene = WorldAssetRoot(gltf.scenes[0].clone());
     commands.entity(entity).with_children(|parent| {
         let mut child = parent.spawn((Transform::from_xyz(0.0, -1.0, 0.0), scene));
         child.observe(prepare_remote_player_scene);
@@ -316,7 +316,7 @@ fn on_remote_player_added(
 }
 
 fn prepare_remote_player_scene(
-    on: On<SceneInstanceReady>,
+    on: On<WorldInstanceReady>,
     models: Res<Models>,
     gltf_assets: Res<Assets<Gltf>>,
     children_q: Query<&Children>,

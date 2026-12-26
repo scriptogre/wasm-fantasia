@@ -7,15 +7,18 @@ pub fn plugin(app: &mut App) {
         .register_type::<Mood>();
 }
 
-/// Entities that survive gameplay exit. Applied to all Startup entities
-/// automatically; gameplay-spawned entities lack this and get cleaned up.
-#[derive(Component)]
-pub struct Persistent;
+/// The arena stays visible behind the results until we restart or quit.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct InRun;
 
-/// System set for the nuclear gameplay cleanup. All `OnExit(Screen::Gameplay)`
-/// systems that need their target entities alive must run `.before(GameplayCleanup)`.
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GameplayCleanup;
+impl ComputedStates for InRun {
+    type SourceStates = Screen;
+    const ALLOW_SAME_STATE_TRANSITIONS: bool = false;
+
+    fn compute(screen: Screen) -> Option<Self> {
+        matches!(screen, Screen::Gameplay | Screen::GameOver).then_some(Self)
+    }
+}
 
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GameMode {
@@ -84,19 +87,6 @@ pub fn is_paused(state: Res<State<PauseState>>) -> bool {
     *state.get() == PauseState::Paused
 }
 
-/// Run condition: true when transitioning into [`Screen::GameOver`].
-/// Used to skip cleanup when transitioning from Gameplay to GameOver.
-/// Checks `State<Screen>` because Bevy consumes `NextState` before `OnExit` runs.
-pub fn is_entering_game_over(state: Res<State<Screen>>) -> bool {
-    *state.get() == Screen::GameOver
-}
-
-/// Run condition: true when transitioning into [`Screen::Connecting`] (restart).
-/// Used to skip networking teardown when restarting from GameOver.
-pub fn is_entering_connecting(state: Res<State<Screen>>) -> bool {
-    *state.get() == Screen::Connecting
-}
-
 #[derive(States, Default, Clone, Eq, PartialEq, Debug, Hash, Reflect)]
 pub enum Screen {
     #[default]
@@ -120,4 +110,34 @@ pub enum Mood {
     #[default]
     Exploration,
     Combat,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::state::app::StatesPlugin;
+
+    #[test]
+    fn restart_removes_the_arena_but_keeps_app_entities() {
+        let mut app = App::new();
+        app.add_plugins(StatesPlugin)
+            .insert_state(Screen::Gameplay)
+            .add_computed_state::<InRun>();
+        app.update();
+        let arena = app.world_mut().spawn(DespawnOnExit(InRun)).id();
+        let camera = app.world_mut().spawn_empty().id();
+
+        app.world_mut()
+            .resource_mut::<NextState<Screen>>()
+            .set(Screen::GameOver);
+        app.update();
+        assert!(app.world().entities().contains(arena));
+
+        app.world_mut()
+            .resource_mut::<NextState<Screen>>()
+            .set(Screen::Connecting);
+        app.update();
+        assert!(!app.world().entities().contains(arena));
+        assert!(app.world().entities().contains(camera));
+    }
 }

@@ -15,8 +15,7 @@ exclude = ["assets/*"]
 
 
 [dependencies]
-bevy = { version = "0.18", default-features = false, features = ["bevy_window", "gamepad"] }
-avian3d = "0.6.0-dev"
+bevy = { version = "0.20.1", default-features = false, features = ["bevy_window", "gamepad"] }
 
 [dev-dependencies]
-bevy = "0.18"
+bevy = "0.20.1"

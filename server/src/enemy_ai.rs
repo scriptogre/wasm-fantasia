@@ -26,41 +26,17 @@ pub fn spawn_enemies(
         return;
     };
 
-    let world_id = player.world_id;
-
-    // Per-enemy scatter using hash that varies meaningfully per index
+    if player.world_id != 0 {
+        return;
+    }
+    let player = Player { x, z, ..player };
     let seed = ctx.timestamp.to_micros_since_unix_epoch() as u64;
-    let count = 500;
-
-    for i in 0..count {
-        let h = (seed ^ 0xDEADBEEF)
-            .wrapping_add(i as u64)
-            .wrapping_mul(6364136223846793005);
+    for i in 0..500 {
+        let h = (seed ^ 0xDEADBEEF).wrapping_add(i).wrapping_mul(6364136223846793005);
         let angle = (h & 0xFFFF) as f32 / 65535.0 * std::f32::consts::TAU;
         let radius = defaults::ENEMY_SPAWN_RADIUS_MIN
-            + ((h >> 16) & 0xFFFF) as f32 / 65535.0
-                * (defaults::ENEMY_SPAWN_RADIUS_MAX - defaults::ENEMY_SPAWN_RADIUS_MIN);
-
-        ctx.db.enemy().insert(Enemy {
-            id: 0,
-            enemy_type: enemy_types::BASIC,
-            world_id,
-            x: x + angle.cos() * radius,
-            y: defaults::ENEMY_SPAWN_Y,
-            z: z + angle.sin() * radius,
-            rotation_y: 0.0,
-            velocity_x: 0.0,
-            velocity_y: 0.0,
-            velocity_z: 0.0,
-            animation_state: EnemyBehaviorKind::IDLE,
-            state_start_time: 0,
-            health: defaults::ENEMY_HEALTH,
-            max_health: defaults::ENEMY_HEALTH,
-            attack_damage: defaults::ENEMY_ATTACK_DAMAGE,
-            attack_range: defaults::ENEMY_ATTACK_RANGE,
-            attack_speed: 1.0,
-            last_attack_time: 0,
-        });
+            + ((h >> 16) & 0xFFFF) as f32 / 65535.0 * (defaults::ENEMY_SPAWN_RADIUS_MAX - defaults::ENEMY_SPAWN_RADIUS_MIN);
+        crate::horde::spawn_enemy(ctx, &player, enemy_types::BASIC, angle, radius);
     }
 }
 
@@ -71,21 +47,9 @@ pub fn clear_enemies(ctx: &spacetimedb::ReducerContext) {
         return;
     };
 
-    let world_id = player.world_id;
-    let enemy_ids: Vec<u64> = ctx
-        .db
-        .enemy()
-        .world_id()
-        .filter(&world_id)
-        .map(|e| e.id)
-        .collect();
-
-    let count = enemy_ids.len();
-    for id in enemy_ids {
-        ctx.db.enemy().id().delete(id);
+    if player.world_id == 0 {
+        ctx.db.enemy().world_id().delete(player.world_id);
     }
-
-    spacetimedb::log::info!("Cleared {} enemies from world {}", count, world_id);
 }
 
 // =============================================================================
@@ -143,6 +107,10 @@ pub fn game_tick(ctx: &spacetimedb::ReducerContext, _args: TickSchedule) {
         let Some(players) = players_by_world.get(&world_id) else {
             continue;
         };
+        // The first solo wave waits for the player's first swing.
+        if world_id != 0 && players.iter().all(|p| p.last_attack_time == 0) {
+            continue;
+        }
 
         // S1: Spatial grid for enemy separation (O(N) instead of O(N²))
         let sep_radius = defaults::ENEMY_SEPARATION_RADIUS;
@@ -328,6 +296,12 @@ pub fn game_tick(ctx: &spacetimedb::ReducerContext, _args: TickSchedule) {
         // Pending player damage from enemy attacks hitting their target
         let mut pending_player_damage: Vec<(spacetimedb::Identity, f32)> = Vec::new();
 
+        let max_attackers = players.len() * defaults::MAX_ATTACKERS;
+        let mut attackers = enemies
+            .iter()
+            .filter(|e| e.animation_state == EnemyBehaviorKind::ATTACK)
+            .count();
+
         for (idx, enemy) in enemies.iter().enumerate() {
             let mut nearest_dist_sq = f32::MAX;
             let mut nearest_pos = (0.0_f32, 0.0_f32);
@@ -347,12 +321,19 @@ pub fn game_tick(ctx: &spacetimedb::ReducerContext, _args: TickSchedule) {
             let current_state = EnemyBehaviorKind::from_u8(enemy.animation_state);
             let state_elapsed = (now - enemy.state_start_time) as f32 / 1_000_000.0;
             let attack_cooldown_ready = (now - enemy.last_attack_time) >= cooldown_micros;
-            let decision = enemy_ai_decision(
+            let mut decision = enemy_ai_decision(
                 current_state,
                 state_elapsed,
                 nearest_dist,
                 attack_cooldown_ready,
             );
+            if decision == EnemyBehaviorKind::Attack && current_state != EnemyBehaviorKind::Attack {
+                if attackers < max_attackers {
+                    attackers += 1;
+                } else {
+                    decision = EnemyBehaviorKind::Idle;
+                }
+            }
 
             // Check if enemy is at the hit frame of its attack
             if current_state == EnemyBehaviorKind::Attack {
@@ -367,7 +348,10 @@ pub fn game_tick(ctx: &spacetimedb::ReducerContext, _args: TickSchedule) {
             }
 
             let has_knockback = impulses_by_enemy.contains_key(&enemy.id);
-            let is_airborne = has_knockback || enemy.velocity_y.abs() > 0.1;
+            // Vertical speed is zero at the top of an arc, so check height too.
+            let is_airborne = has_knockback
+                || enemy.velocity_y.abs() > 0.1
+                || enemy.y > defaults::ENEMY_SPAWN_Y + 0.1;
 
             // Chase velocity (only when grounded, not knocked back, and not attacking)
             let (mut vx, mut vz) = (0.0_f32, 0.0_f32);
@@ -376,8 +360,9 @@ pub fn game_tick(ctx: &spacetimedb::ReducerContext, _args: TickSchedule) {
                 let dx = nearest_pos.0 - enemy.x;
                 let dz = nearest_pos.1 - enemy.z;
                 let inv_dist = 1.0 / nearest_dist;
-                vx = dx * inv_dist * defaults::ENEMY_WALK_SPEED;
-                vz = dz * inv_dist * defaults::ENEMY_WALK_SPEED;
+                let speed = combat::enemy_defaults(enemy.enemy_type).speed;
+                vx = dx * inv_dist * speed;
+                vz = dz * inv_dist * speed;
             }
 
             // Add separation force, but when not chasing, remove the component
@@ -405,6 +390,9 @@ pub fn game_tick(ctx: &spacetimedb::ReducerContext, _args: TickSchedule) {
 
             vx += sep_x;
             vz += sep_z;
+            if is_airborne && !has_knockback {
+                (vx, vz) = (enemy.velocity_x, enemy.velocity_z);
+            }
 
             if is_airborne {
                 // This enemy needs physics — will be processed below
@@ -423,14 +411,14 @@ pub fn game_tick(ctx: &spacetimedb::ReducerContext, _args: TickSchedule) {
                     new_vz: vz,
                 });
             } else {
-                // Grounded: simple XZ movement, y stays the same
+                // Grounded: simple XZ movement at standing height
                 updates.push(EnemyUpdate {
                     decision,
                     current_state,
                     nearest_dist,
                     nearest_pos,
                     new_x: enemy.x + vx * dt,
-                    new_y: enemy.y,
+                    new_y: defaults::ENEMY_SPAWN_Y,
                     new_z: enemy.z + vz * dt,
                     new_vx: vx,
                     new_vy: 0.0,

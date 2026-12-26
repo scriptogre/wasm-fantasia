@@ -246,7 +246,9 @@ mod tests {
             .expect("hook should succeed");
 
         assert_eq!(intents.len(), 1, "expected 1 intent, got {intents:?}");
-        assert!(matches!(intents[0], Intent::DamageDealt { target_id: 2, amount } if (amount - 50.0).abs() < f32::EPSILON));
+        assert!(
+            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount, .. } if (amount - 50.0).abs() < f32::EPSILON)
+        );
         assert_eq!(effects.len(), 1, "expected 1 effect, got {effects:?}");
         assert!(matches!(&effects[0], Effect::Vfx { name, target_id: 2 } if name == "sparks"));
     }
@@ -579,6 +581,9 @@ mod tests {
             .call_hit_hook("on_hit", source, target, hit_crit, 0.5)
             .expect("hook should succeed");
         assert!(
+            matches!(&effects_crit[4], Effect::Vfx { name, target_id: 2 } if name == "crit_particles")
+        );
+        assert!(
             matches!(&effects_crit[2], Effect::ScreenShake { intensity } if (*intensity - 1.0).abs() < f32::EPSILON),
             "crit screen_shake should be 1.0, got {:?}",
             effects_crit[2]
@@ -662,8 +667,12 @@ mod tests {
         assert!(matches!(&effects[1], Effect::Sound { name, target_id: 1 } if name == "swoosh"));
 
         assert_eq!(intents.len(), 2, "expected 2 intents, got {intents:?}");
-        assert!(matches!(intents[0], Intent::DamageDealt { target_id: 2, amount } if (amount - 10.0).abs() < f32::EPSILON));
-        assert!(matches!(intents[1], Intent::KnockbackApplied { target_id: 2, force } if (force - 5.0).abs() < f32::EPSILON));
+        assert!(
+            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount, .. } if (amount - 10.0).abs() < f32::EPSILON)
+        );
+        assert!(
+            matches!(intents[1], Intent::KnockbackApplied { target_id: 2, force } if (force - 5.0).abs() < f32::EPSILON)
+        );
     }
 
     const GROUND_POUND_SCRIPT: &str = r#"
@@ -743,8 +752,12 @@ mod tests {
         // Expected intents: DamageDealt(target 2, 40.0), KnockbackApplied(target 2, 20.0)
         // Only the close target (id=2) should be hit: damage = 10.0 * 4.0 = 40.0
         assert_eq!(intents.len(), 2, "expected 2 intents, got {intents:?}");
-        assert!(matches!(intents[0], Intent::DamageDealt { target_id: 2, amount } if (amount - 40.0).abs() < f32::EPSILON));
-        assert!(matches!(intents[1], Intent::KnockbackApplied { target_id: 2, force } if (force - 20.0).abs() < f32::EPSILON));
+        assert!(
+            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount, .. } if (amount - 40.0).abs() < f32::EPSILON)
+        );
+        assert!(
+            matches!(intents[1], Intent::KnockbackApplied { target_id: 2, force } if (force - 20.0).abs() < f32::EPSILON)
+        );
     }
 
     // --- fire_hook tests ---
@@ -794,7 +807,7 @@ mod tests {
             .expect("ability should succeed");
 
         assert_eq!(intents.len(), 3, "expected 3 intents, got {intents:?}");
-        assert_eq!(effects.len(), 3, "expected 3 effects, got {effects:?}");
+        assert_eq!(effects.len(), 2, "only the attack animation and sound play");
 
         // Effects
         assert!(
@@ -807,16 +820,10 @@ mod tests {
             "effects[1] should be Sound swoosh, got {:?}",
             effects[1]
         );
-        assert!(
-            matches!(&effects[2], Effect::Vfx { name, target_id: 2 } if name == "crit_particles"),
-            "effects[2] should be Vfx crit_particles, got {:?}",
-            effects[2]
-        );
-
         // Intents
         // Crit doubled the damage: 10 * 2.0 = 20
         assert!(
-            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount } if (amount - 20.0).abs() < f32::EPSILON),
+            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount, is_crit: true } if (amount - 20.0).abs() < f32::EPSILON),
             "intents[0] should be DamageDealt 20.0, got {:?}",
             intents[0]
         );
@@ -874,7 +881,7 @@ mod tests {
         assert_eq!(effects.len(), 2, "expected 2 effects, got {effects:?}");
 
         assert!(
-            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount } if (amount - 10.0).abs() < f32::EPSILON),
+            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount, .. } if (amount - 10.0).abs() < f32::EPSILON),
             "damage should be unmodified at 10.0, got {:?}",
             intents[0]
         );
@@ -921,10 +928,38 @@ mod tests {
         // No behaviors → no modifications, no stacking intents, no crit particles
         // Intents: DamageDealt(10.0), KnockbackApplied(5.0)
         // Effects: Animate, Sound
-        assert_eq!(intents.len(), 2, "expected 2 intents with no behaviors, got {intents:?}");
-        assert_eq!(effects.len(), 2, "expected 2 effects with no behaviors, got {effects:?}");
-        assert!(matches!(intents[0], Intent::DamageDealt { target_id: 2, amount } if (amount - 10.0).abs() < f32::EPSILON));
-        assert!(matches!(intents[1], Intent::KnockbackApplied { target_id: 2, force } if (force - 5.0).abs() < f32::EPSILON));
+        assert_eq!(
+            intents.len(),
+            2,
+            "expected 2 intents with no behaviors, got {intents:?}"
+        );
+        assert_eq!(
+            effects.len(),
+            2,
+            "expected 2 effects with no behaviors, got {effects:?}"
+        );
+        assert!(
+            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount, .. } if (amount - 10.0).abs() < f32::EPSILON)
+        );
+        assert!(
+            matches!(intents[1], Intent::KnockbackApplied { target_id: 2, force } if (force - 5.0).abs() < f32::EPSILON)
+        );
+    }
+
+    #[test]
+    fn double_slam_damage_when_charged() {
+        use crate::combat::SLAM_FURY;
+        let registry = Arc::new(ScriptRegistry::build_builtin());
+        for (stacks, damage) in [(SLAM_FURY - 1, 40.0), (SLAM_FURY, 80.0)] {
+            let source = Combatant { fury_stacks: stacks, ..test_combatant(1) };
+            let (intents, _) = registry.get("ground_pound").unwrap()
+                .call_ability_with_behaviors(
+                    "on_ability_start", source, vec![test_combatant(2)], 1.0,
+                    registry.clone(), vec!["stacking".into()],
+                ).unwrap();
+            assert!(matches!(intents[0], Intent::DamageDealt { amount, .. } if amount == damage),
+                "{stacks} Fury: {intents:?}");
+        }
     }
 
     #[test]
@@ -961,11 +996,14 @@ mod tests {
         // base_damage = 10 * 4 = 40, crit doubles it → 80
         // knockback = 20, crit doubles → 40
         // Expected intents: DamageDealt(80), KnockbackApplied(40)
-        // Expected effects: Animate, Sound, Vfx(shockwave), ScreenShake
         assert_eq!(intents.len(), 2, "expected 2 intents, got {intents:?}");
-        assert_eq!(effects.len(), 4, "expected 4 effects, got {effects:?}");
         assert!(
-            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount } if (amount - 80.0).abs() < f32::EPSILON),
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::Vfx { target_id: 2, .. }))
+        );
+        assert!(
+            matches!(intents[0], Intent::DamageDealt { target_id: 2, amount, is_crit: true } if (amount - 80.0).abs() < f32::EPSILON),
             "ground pound crit damage should be 80, got {:?}",
             intents[0]
         );

@@ -5,19 +5,19 @@ pub fn on_ability_start(source) {
     sound("ground_pound", source);
     vfx("ground_pound_shockwave", source);
 
-    let targets = targets_in_radius(source.pos_x, source.pos_z, 6.0);
-    let base_damage = source.attack_damage * 4.0;
+    let charged = source.fury_stacks >= SLAM_FURY;
+    let radius = if charged { 6.0 } else { 3.6 };
+    let targets = targets_in_radius(source.pos_x, source.pos_z, radius);
+    let power = if charged { 8.0 } else { 4.0 };
+    let base_damage = source.attack_damage * power;
 
     for target in targets {
         let hit = Hit { damage: base_damage, knockback: 20.0, is_crit: false };
-
-        hit = fire_hook("on_pre_hit", source, target, hit);
-
-        apply_damage(target, hit.damage);
-        apply_knockback(target, hit.knockback);
-
-        hit = fire_hook("on_hit", source, target, hit);
+        apply_hit(source, target, hit);
     }
 
+    if charged {
+        spend_fury(source);
+    }
     screen_shake(1.5);
 }

@@ -53,7 +53,7 @@ pub fn find_animation_player_descendant(
 }
 
 pub fn prepare_animations(
-    on: On<SceneInstanceReady>,
+    on: On<WorldInstanceReady>,
     models: Res<Models>,
     gltf_assets: Res<Assets<Gltf>>,
     children_q: Query<&Children>,
@@ -224,11 +224,7 @@ pub fn animating(
             // Keep TnuaAnimatingState in sync (for when attack ends)
             animating_state.update_by_discriminant(AnimationState::Attack);
 
-            let anim = if attack.attack_count % 2 == 1 {
-                Animation::PunchJab
-            } else {
-                Animation::PunchCross
-            };
+            let anim = attack.get_animation();
             if let Some(index) = player.animations.get(&anim) {
                 let duration = graphs
                     .get(&graph_handle.0)
@@ -238,9 +234,9 @@ pub fn animating(
                         }
                         _ => None,
                     })
-                    .unwrap_or(game_core::combat::attack_timing::PUNCH_DURATION);
+                    .unwrap_or(attack.get_duration());
                 let speed =
-                    duration / game_core::combat::attack_timing::PUNCH_DURATION * speed_mult;
+                    duration / attack.get_duration() * speed_mult * attack.clip_rate();
                 if attack.attack_count != attack_anim.last_attack_count {
                     attack_anim.last_attack_count = attack.attack_count;
                     transitions

@@ -8,9 +8,8 @@ use super::SpacetimeDbConnection;
 use super::generated::player_table::PlayerTableAccess;
 use super::generated::update_position_reducer::update_position;
 use super::reconcile::{ServerId, ServerSnapshot, WorldEntity};
-use game_client_models::Animation;
 use game_client_models::Player as LocalPlayer;
-use game_client_models::combat::AttackState;
+use game_client_models::combat::{AttackState, Dying};
 
 const INTERPOLATION_SPEED: f32 = 12.0;
 const GRAVITY: f32 = -9.81;
@@ -52,7 +51,10 @@ impl Default for PositionSyncTimer {
 /// even when subscription updates arrive at ~10Hz.
 pub(super) fn interpolate_synced_entities(
     time: Res<Time>,
-    mut query: Query<(&WorldEntity, &mut ServerSnapshot, &mut Transform), With<ServerId>>,
+    mut query: Query<
+        (&WorldEntity, &mut ServerSnapshot, &mut Transform),
+        (With<ServerId>, Without<Dying>),
+    >,
 ) {
     let now = time.elapsed_secs();
     let dt = time.delta_secs();
@@ -128,25 +130,25 @@ pub(super) fn send_local_position(
     let Ok((transform, player, attack_state)) = query.single() else {
         return;
     };
+    ping.last_send = Some(Instant::now());
+    send_position(&conn, transform, player, attack_state);
+}
 
+pub(super) fn send_position(
+    conn: &SpacetimeDbConnection,
+    transform: &Transform,
+    player: &LocalPlayer,
+    attack_state: Option<&AttackState>,
+) {
     let pos = transform.translation;
     let rotation_y = transform.rotation.to_euler(EulerRot::YXZ).0;
     let animation_state = player.animation_state.server_id();
 
     let (attack_sequence, attack_animation) = if let Some(attack) = attack_state {
-        let anim = if attack.is_crit {
-            Animation::MeleeHook
-        } else if attack.attack_count % 2 == 1 {
-            Animation::PunchJab
-        } else {
-            Animation::PunchCross
-        };
-        (attack.attack_count, anim.attack_id())
+        (attack.attack_count, attack.get_animation().attack_id())
     } else {
         (0, 0)
     };
-
-    ping.last_send = Some(Instant::now());
 
     if let Err(e) = conn.conn.reducers.update_position(
         pos.x,

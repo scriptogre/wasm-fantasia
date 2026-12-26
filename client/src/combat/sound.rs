@@ -10,7 +10,7 @@ pub fn plugin(app: &mut App) {
 }
 
 fn punch_sound(
-    _on: On<HitLanded>,
+    on: On<HitLanded>,
     state: Res<Session>,
     settings: Res<Settings>,
     time: Res<Time>,
@@ -31,7 +31,6 @@ fn punch_sound(
     *last_play = now;
 
     let mut rng = rand::rng();
-    let handle = sources.punches.pick(&mut rng);
 
     // Volume variation: ±15%
     let Volume::Linear(base_vol) = settings.sfx() else {
@@ -41,7 +40,15 @@ fn punch_sound(
     let volume = Volume::Linear(base_vol * vol_variation);
 
     cmds.spawn((
-        SamplePlayer::new(handle.clone()).with_volume(volume),
+        SamplePlayer::new(sources.punch.clone()).with_volume(volume),
         RandomPitch::new(0.08), // ±8% pitch variation
     ));
+
+    // A second body under heavy hits
+    if on.feedback.heavy {
+        let thud = sources.sprint_steps.pick(&mut rng);
+        cmds.spawn(
+            SamplePlayer::new(thud.clone()).with_volume(Volume::Linear(base_vol * 1.6)),
+        );
+    }
 }

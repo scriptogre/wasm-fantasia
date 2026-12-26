@@ -14,8 +14,12 @@ pub enum Intent {
         entity_id: u64,
         is_crit: bool,
     },
+    FurySpent {
+        entity_id: u64,
+    },
     DamageDealt {
         target_id: u64,
+        is_crit: bool,
         amount: f32,
     },
     Healed {
@@ -129,12 +133,14 @@ pub fn clear_logs() {
 /// Build the `gameplay` module that Rune scripts import via `use gameplay::*;`.
 pub fn build_gameplay_module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate("gameplay")?;
+    m.constant("SLAM_FURY", crate::combat::SLAM_FURY).build()?;
 
     // Register types so Rune knows about Combatant and Hit.
     m.ty::<Combatant>()?;
     m.ty::<Hit>()?;
 
     // State primitives (mutate + log intent)
+    m.function("apply_hit", apply_hit).build()?;
     m.function("apply_damage", apply_damage).build()?;
     m.function("heal", heal).build()?;
     m.function("apply_knockback", apply_knockback).build()?;
@@ -142,6 +148,7 @@ pub fn build_gameplay_module() -> Result<Module, ContextError> {
     m.function("remove_buff", remove_buff).build()?;
     m.function("set_stat", set_stat).build()?;
     m.function("grant_fury", grant_fury).build()?;
+    m.function("spend_fury", spend_fury).build()?;
     m.function("kill", kill).build()?;
     m.function("set_behavior", set_behavior).build()?;
     m.function("move_toward", move_toward).build()?;
@@ -174,18 +181,26 @@ pub fn build_gameplay_module() -> Result<Module, ContextError> {
 
 // --- State primitives ---
 
-pub(crate) fn apply_damage_impl(target: &mut Combatant, amount: f32) -> f32 {
+fn apply_hit(source: &Combatant, mut target: rune::runtime::Mut<Combatant>, hit: Hit) {
+    let hit = fire_hook("on_pre_hit", source, &target, hit);
+    apply_damage_impl(&mut target, hit.damage, hit.is_crit);
+    apply_knockback(&target, hit.knockback);
+    fire_hook("on_hit", source, &target, hit);
+}
+
+fn apply_damage_impl(target: &mut Combatant, amount: f32, is_crit: bool) -> f32 {
     let actual = amount.min(target.health).max(0.0);
     target.health -= actual;
     push_intent(Intent::DamageDealt {
         target_id: target.id,
         amount: actual,
+        is_crit,
     });
     actual
 }
 
 fn apply_damage(mut target: rune::runtime::Mut<Combatant>, amount: f32) -> f32 {
-    apply_damage_impl(&mut target, amount)
+    apply_damage_impl(&mut target, amount, false)
 }
 
 pub(crate) fn heal_impl(target: &mut Combatant, amount: f32) -> f32 {
@@ -236,6 +251,12 @@ fn grant_fury(entity: &Combatant, hit: &Hit) {
     push_intent(Intent::FuryHit {
         entity_id: entity.id,
         is_crit: hit.is_crit,
+    });
+}
+
+fn spend_fury(entity: &Combatant) {
+    push_intent(Intent::FurySpent {
+        entity_id: entity.id,
     });
 }
 
@@ -430,8 +451,15 @@ mod tests {
     #[test]
     fn intent_log_collects_intents() {
         clear_logs();
-        push_intent(Intent::DamageDealt { target_id: 1, amount: 50.0 });
-        push_intent(Intent::Healed { target_id: 2, amount: 25.0 });
+        push_intent(Intent::DamageDealt {
+            target_id: 1,
+            amount: 50.0,
+            is_crit: false,
+        });
+        push_intent(Intent::Healed {
+            target_id: 2,
+            amount: 25.0,
+        });
         let intents = take_intents();
         assert_eq!(intents.len(), 2);
     }
@@ -482,19 +510,21 @@ mod tests {
     fn apply_damage_mutates_and_logs() {
         clear_logs();
         let mut target = make_combatant(1, 100.0, 100.0);
-        let dealt = apply_damage_impl(&mut target, 30.0);
+        let dealt = apply_damage_impl(&mut target, 30.0, false);
         assert!((dealt - 30.0).abs() < f32::EPSILON);
         assert!((target.health - 70.0).abs() < f32::EPSILON);
         let intents = take_intents();
         assert_eq!(intents.len(), 1);
-        assert!(matches!(intents[0], Intent::DamageDealt { target_id: 1, amount } if (amount - 30.0).abs() < f32::EPSILON));
+        assert!(
+            matches!(intents[0], Intent::DamageDealt { target_id: 1, amount, .. } if (amount - 30.0).abs() < f32::EPSILON)
+        );
     }
 
     #[test]
     fn apply_damage_clamps_to_zero() {
         clear_logs();
         let mut target = make_combatant(1, 20.0, 100.0);
-        let dealt = apply_damage_impl(&mut target, 50.0);
+        let dealt = apply_damage_impl(&mut target, 50.0, false);
         assert!((dealt - 20.0).abs() < f32::EPSILON);
         assert!(target.health <= 0.0);
     }

@@ -13,9 +13,11 @@ use super::generated::enemy_table::EnemyTableAccess;
 use super::generated::enemy_type::Enemy as ServerEnemy;
 use super::generated::player_table::PlayerTableAccess;
 use super::generated::player_type::Player as ServerPlayer;
-use game_client_models::Player as LocalPlayer;
-use game_client_models::combat::{Combatant, Enemy, EnemyBehavior, EnemyType, Health, Stat, Stats};
+use game_client_models::combat::{
+    Combatant, Dying, Enemy, EnemyBehavior, EnemyType, Health, Stat, Stats,
+};
 use game_client_models::player::RemotePlayer;
+use game_client_models::{InRun, Player as LocalPlayer};
 
 // =============================================================================
 // Components
@@ -117,6 +119,7 @@ pub(super) struct EnemySnapshot {
 pub(super) struct PlayerSnapshot {
     pub identity: Identity,
     pub online: bool,
+    pub kills: u32,
     pub x: f32,
     pub y: f32,
     pub z: f32,
@@ -152,6 +155,7 @@ impl From<&ServerPlayer> for PlayerSnapshot {
         Self {
             identity: p.identity,
             online: p.online,
+            kills: p.kills,
             x: p.x,
             y: p.y,
             z: p.z,
@@ -209,6 +213,7 @@ pub struct DbEventQueue(pub(super) Arc<Mutex<Vec<DbEvent>>>);
 
 #[derive(Resource, Default)]
 pub struct ServerEntityMap {
+    pub local_kills: u32,
     pub enemies: HashMap<u64, Entity>,
     pub players: HashMap<Identity, Entity>,
     synced: bool,
@@ -234,6 +239,7 @@ pub(super) fn drain_db_events(
         (&mut WorldEntity, &mut Health, &mut RemotePlayerState),
         (With<RemotePlayer>, Without<LocalPlayer>, Without<Enemy>),
     >,
+    mut bodies: Query<&mut Dying>,
     mut commands: Commands,
 ) {
     let mut events = {
@@ -243,8 +249,10 @@ pub(super) fn drain_db_events(
 
     // Seed from existing subscription data when re-entering gameplay
     // after a keep-alive disconnect (entities despawned but connection alive).
-    if events.is_empty() && !entity_map.synced && conn.conn.try_identity().is_some() {
+    // The cache already contains the queued changes, so the seed replaces them.
+    if !entity_map.synced && conn.conn.try_identity().is_some() {
         entity_map.synced = true;
+        events.clear();
         for effect in conn.conn.db.active_effect().iter() {
             if effect.effect_type == game_core::combat::effect_types::STACKING_DAMAGE {
                 events.push(DbEvent::FuryUpdate { owner: effect.owner, stacks: effect.magnitude as i64, duration: effect.duration });
@@ -300,6 +308,7 @@ pub(super) fn drain_db_events(
                 let enemy_type = EnemyType::from_u8(enemy.enemy_type);
                 let entity = commands
                     .spawn((
+                        DespawnOnExit(InRun),
                         Name::new(format!("Enemy_{}", enemy.id)),
                         ServerId::Enemy(enemy.id),
                         WorldEntity {
@@ -361,7 +370,13 @@ pub(super) fn drain_db_events(
             }
             DbEvent::EnemyDelete { id } => {
                 if let Some(entity) = entity_map.enemies.remove(&id) {
-                    commands.entity(entity).despawn();
+                    if let Ok(mut body) = bodies.get_mut(entity) {
+                        body.confirmed = true;
+                    } else {
+                        commands
+                            .entity(entity)
+                            .try_insert(Dying::launch(Vec3::ZERO, true));
+                    }
                 }
             }
             DbEvent::FuryUpdate { owner, stacks, duration } => {
@@ -376,6 +391,7 @@ pub(super) fn drain_db_events(
             }
             DbEvent::PlayerInsert { player } => {
                 if my_id == Some(player.identity) {
+                    entity_map.local_kills = player.kills;
                     if let Ok((mut health, mut stats)) = local_health.single_mut() {
                         health.current = player.health;
                         health.max = player.max_health;
@@ -395,6 +411,7 @@ pub(super) fn drain_db_events(
                 {
                     let entity = commands
                         .spawn((
+                            DespawnOnExit(InRun),
                             Name::new(format!("RemotePlayer_{:?}", player.identity)),
                             ServerId::Player(player.identity),
                             WorldEntity {
@@ -422,6 +439,7 @@ pub(super) fn drain_db_events(
             }
             DbEvent::PlayerUpdate { identity, new } => {
                 if my_id == Some(identity) {
+                    entity_map.local_kills = new.kills;
                     if let Ok((mut health, mut stats)) = local_health.single_mut() {
                         health.current = new.health;
                         health.max = new.max_health;
@@ -452,6 +470,7 @@ pub(super) fn drain_db_events(
                         // Player came online — spawn
                         let entity = commands
                             .spawn((
+                                DespawnOnExit(InRun),
                                 Name::new(format!("RemotePlayer_{:?}", identity)),
                                 ServerId::Player(identity),
                                 WorldEntity {

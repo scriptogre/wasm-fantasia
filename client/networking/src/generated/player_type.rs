@@ -29,6 +29,7 @@ pub struct Player {
     pub knockback_force: f32,
     pub attack_speed: f32,
     pub last_attack_time: i64,
+    pub kills: u32,
 }
 
 impl __sdk::InModule for Player {
@@ -61,6 +62,7 @@ pub struct PlayerCols {
     pub knockback_force: __sdk::__query_builder::Col<Player, f32>,
     pub attack_speed: __sdk::__query_builder::Col<Player, f32>,
     pub last_attack_time: __sdk::__query_builder::Col<Player, i64>,
+    pub kills: __sdk::__query_builder::Col<Player, u32>,
 }
 
 impl __sdk::__query_builder::HasCols for Player {
@@ -89,6 +91,7 @@ impl __sdk::__query_builder::HasCols for Player {
             knockback_force: __sdk::__query_builder::Col::new(table_name, "knockback_force"),
             attack_speed: __sdk::__query_builder::Col::new(table_name, "attack_speed"),
             last_attack_time: __sdk::__query_builder::Col::new(table_name, "last_attack_time"),
+            kills: __sdk::__query_builder::Col::new(table_name, "kills"),
         }
     }
 }

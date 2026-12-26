@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use game_core::combat::ComboStep;
 
 pub use game_core::combat::{attack_timing, hit_timing};
 
@@ -42,111 +43,120 @@ impl Default for Health {
     }
 }
 
-/// Phase of an attack's lifecycle. Ready → Windup → Recovery → Ready.
-#[derive(Reflect, Debug, Clone, Default, PartialEq)]
-pub enum AttackPhase {
-    #[default]
-    Ready,
-    Windup {
-        elapsed: f32,
-        total_duration: f32,
-        hit_time: f32,
-    },
-    Recovery {
-        elapsed: f32,
-        remaining_duration: f32,
-        total_duration: f32,
-    },
-}
-
-/// Tracks attack state for entities that can attack.
 #[derive(Component, Reflect, Debug, Clone, Default)]
 #[reflect(Component)]
 pub struct AttackState {
-    pub cooldown: Timer,
-    pub phase: AttackPhase,
     pub attack_count: u32,
-    pub is_crit: bool,
+    /// Enemy this swing dashes to.
+    pub target: Option<Entity>,
+    remaining: f32,
 }
 
 impl AttackState {
-    pub fn new(cooldown_secs: f32) -> Self {
-        let mut cooldown = Timer::from_seconds(cooldown_secs, TimerMode::Once);
-        cooldown.tick(std::time::Duration::from_secs_f32(cooldown_secs));
+    pub fn step(&self) -> ComboStep {
+        ComboStep::from_sequence(self.attack_count)
+    }
 
-        Self {
-            cooldown,
-            phase: AttackPhase::Ready,
-            attack_count: 0,
-            is_crit: false,
+    pub fn get_animation(&self) -> crate::Animation {
+        match self.step() {
+            ComboStep::Jab => crate::Animation::PunchJab,
+            ComboStep::Cross => crate::Animation::PunchCross,
+            ComboStep::Finisher => crate::Animation::MeleeHook,
+        }
+    }
+
+    pub fn get_duration(&self) -> f32 {
+        if self.step() == ComboStep::Finisher {
+            attack_timing::HOOK_DURATION
+        } else {
+            attack_timing::PUNCH_DURATION
         }
     }
 
     pub fn is_attacking(&self) -> bool {
-        !matches!(self.phase, AttackPhase::Ready)
-    }
-
-    pub fn in_windup(&self) -> bool {
-        matches!(self.phase, AttackPhase::Windup { .. })
-    }
-
-    pub fn in_recovery(&self) -> bool {
-        matches!(self.phase, AttackPhase::Recovery { .. })
-    }
-
-    pub fn can_attack(&self) -> bool {
-        self.cooldown.is_finished() && !self.is_attacking()
-    }
-
-    pub fn start_attack(&mut self, is_crit: bool) {
-        let (total_duration, hit_time) = if is_crit {
-            (
-                attack_timing::HOOK_DURATION,
-                attack_timing::HOOK_DURATION * hit_timing::HOOK_HIT_FRACTION,
-            )
-        } else {
-            (
-                attack_timing::PUNCH_DURATION,
-                attack_timing::PUNCH_DURATION * hit_timing::PUNCH_HIT_FRACTION,
-            )
-        };
-        self.phase = AttackPhase::Windup {
-            elapsed: 0.0,
-            total_duration,
-            hit_time,
-        };
-        self.attack_count += 1;
-        self.is_crit = is_crit;
-        self.cooldown.reset();
+        self.remaining > 0.0
     }
 
     pub fn progress(&self) -> f32 {
-        match &self.phase {
-            AttackPhase::Ready => 0.0,
-            AttackPhase::Windup {
-                elapsed,
-                total_duration,
-                ..
-            } => {
-                if *total_duration > 0.0 {
-                    (*elapsed / *total_duration).min(1.0)
-                } else {
-                    1.0
-                }
-            }
-            AttackPhase::Recovery {
-                elapsed,
-                remaining_duration,
-                total_duration,
-            } => {
-                let hit_time = *total_duration - *remaining_duration;
-                if *total_duration > 0.0 {
-                    ((hit_time + *elapsed) / *total_duration).min(1.0)
-                } else {
-                    1.0
-                }
+        if self.is_attacking() {
+            1.0 - self.remaining / self.get_duration()
+        } else {
+            0.0
+        }
+    }
+
+    pub fn in_windup(&self) -> bool {
+        self.is_attacking() && self.progress() < hit_timing::HIT_FRACTION
+    }
+
+    /// Swing time left before the hit lands.
+    pub fn time_to_hit(&self) -> f32 {
+        (self.remaining - self.get_duration() * (1.0 - hit_timing::HIT_FRACTION)).max(0.0)
+    }
+
+    /// Clip speed that puts the fist on the enemy at the hit, then relaxes.
+    pub fn clip_rate(&self) -> f32 {
+        let contact = if self.step() == ComboStep::Finisher {
+            hit_timing::HOOK_CONTACT
+        } else {
+            hit_timing::PUNCH_CONTACT
+        };
+        if self.in_windup() {
+            contact / hit_timing::HIT_FRACTION
+        } else {
+            (1.0 - contact) / (1.0 - hit_timing::HIT_FRACTION)
+        }
+    }
+
+    pub fn start_attack(&mut self, target: Option<Entity>) {
+        self.attack_count += 1;
+        self.target = target;
+        self.remaining = self.get_duration();
+    }
+
+    /// Fire once, even when a long frame skips the whole recovery.
+    pub fn advance(&mut self, dt: f32, speed: f32) -> bool {
+        let winding_up = self.in_windup();
+        self.remaining = (self.remaining - dt * speed.max(0.1)).max(0.0);
+        winding_up && !self.in_windup()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Animation::*;
+
+    #[test]
+    fn hit_and_recovery_follow_swing_speed() {
+        for speed in [1.0, 2.44] {
+            let mut state = AttackState::default();
+            for (hit, duration) in [(0.133, 0.38), (0.133, 0.38), (0.175, 0.50)] {
+                state.start_attack(None);
+                let before_contact = hit / speed - 0.001;
+                assert!(!state.advance(before_contact, speed));
+                assert!(state.advance(0.002, speed));
+                assert!(!state.advance((duration - hit) / speed - 0.002, speed));
+                assert!(state.is_attacking());
+                assert!(!state.advance(0.002, speed));
+                assert!(!state.is_attacking());
             }
         }
+    }
+
+    #[test]
+    fn land_one_hit_per_swing_even_on_a_slow_frame() {
+        let mut state = AttackState::default();
+        for animation in [PunchJab, PunchCross, MeleeHook, PunchJab] {
+            state.start_attack(None);
+            assert_eq!(state.get_animation(), animation);
+            assert!(!state.advance(0.05, 1.0));
+            assert!(state.advance(0.25, 1.0));
+            assert!(!state.advance(0.5, 1.0));
+            assert!(!state.is_attacking());
+        }
+        state.start_attack(None);
+        assert!(state.advance(1.0, 1.0));
     }
 }
 
@@ -164,6 +174,29 @@ pub struct PlayerCombatant;
 #[derive(Component, Reflect, Debug, Clone, Default)]
 #[reflect(Component)]
 pub struct Enemy;
+
+/// A body thrown by a killing blow. Prediction adds it before the server
+/// answers. If the server disagrees, the enemy stands up again.
+#[derive(Component, Debug)]
+pub struct Dying {
+    pub velocity: Vec3,
+    pub elapsed: f32,
+    pub confirmed: bool,
+}
+
+impl Dying {
+    pub fn launch(force: Vec3, confirmed: bool) -> Self {
+        let planar = (Vec3::new(force.x, 0.0, force.z) * 1.6).clamp_length_max(16.0);
+        Self {
+            velocity: planar + Vec3::Y * (force.y + 5.0),
+            elapsed: 0.0,
+            confirmed,
+        }
+    }
+}
+
+/// Enemies that can still be targeted and hit.
+pub type LiveEnemy = (With<Enemy>, Without<Dying>);
 
 /// Enemy variant type — determines visual scale and movement speed.
 #[derive(Component, Default, Clone, Copy, PartialEq, Eq, Reflect, Debug)]
