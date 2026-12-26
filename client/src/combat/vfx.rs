@@ -7,6 +7,7 @@ use bevy_hanabi::prelude::{
     SpawnerSettings,
 };
 use bevy_open_vat::material::VatStandardMaterial as VatMaterial;
+use game_core::weapons::Trail;
 
 use crate::combat::{AttackIntent, HitLanded, MeshHeight, VFX_ARC_DEGREES, VFX_RANGE};
 use crate::models::{InRun, Session};
@@ -111,7 +112,7 @@ fn tick_hit_flash(
 #[derive(Resource)]
 pub struct ArcSlashAssets {
     pub mesh: Handle<Mesh>,
-    pub finisher: Handle<Mesh>,
+    pub ring: Handle<Mesh>,
     pub slam: Handle<Mesh>,
     pub hook: Handle<StandardMaterial>,
     pub material: Handle<StandardMaterial>,
@@ -123,6 +124,7 @@ pub struct ArcSlash {
     pub timer: f32,
     pub duration: f32,
     pub start_scale: Vec3,
+    pub end_scale: Vec3,
 }
 
 fn setup_phantom_fist_assets(
@@ -135,7 +137,7 @@ fn setup_phantom_fist_assets(
     let mut add_ring = |radius, height| {
         meshes.add(create_arc_mesh(radius, std::f32::consts::TAU, height, 48))
     };
-    let finisher = add_ring(VFX_RANGE * game_core::combat::FINISHER_REACH, 0.35);
+    let ring = add_ring(VFX_RANGE, 0.35);
     let slam = add_ring(game_core::combat::ground_pound::RADIUS, 1.2);
 
     let material = StandardMaterial {
@@ -154,7 +156,7 @@ fn setup_phantom_fist_assets(
     });
     commands.insert_resource(ArcSlashAssets {
         mesh,
-        finisher,
+        ring,
         slam,
         hook,
         material: materials.add(material),
@@ -214,18 +216,20 @@ fn on_phantom_fist(
     };
 
     let Ok((tf, attack)) = transforms.get(on.attacker) else { return };
-    let (mesh, material, tilt, duration) = match attack.get_animation() {
-        crate::models::Animation::MeleeHook => (&assets.finisher, &assets.hook, 0.0, 0.22),
-        crate::models::Animation::PunchJab => (&assets.mesh, &assets.material, 0.12, 0.14),
-        _ => (&assets.mesh, &assets.material, -0.12, 0.14),
+    let swing = attack.get_attack();
+    let (mesh, material, tilt, duration) = match swing.trail {
+        Trail::Ring => (&assets.ring, &assets.hook, 0.0, 0.22),
+        Trail::Arc { tilt } => (&assets.mesh, &assets.material, tilt, 0.14),
     };
-    let start_scale = Vec3::new(0.4, 1.0, 0.4);
+    let end_scale = Vec3::new(swing.reach, 1.0, swing.reach);
+    let start_scale = end_scale * Vec3::new(0.4, 1.0, 0.4);
     commands.spawn((
         DespawnOnExit(InRun),
         ArcSlash {
             timer: 0.0,
             duration,
             start_scale,
+            end_scale,
         },
         Mesh3d(mesh.clone()),
         MeshMaterial3d(material.clone()),
@@ -250,7 +254,7 @@ fn tick_phantom_fist(
         }
 
         let eased = 1.0 - (1.0 - t).powi(3);
-        transform.scale = slash.start_scale.lerp(Vec3::ONE, eased);
+        transform.scale = slash.start_scale.lerp(slash.end_scale, eased);
         transform.scale.y = 1.0 - t;
     }
 }
@@ -825,6 +829,7 @@ fn on_ground_pound_vfx(
                 timer: 0.0,
                 duration: 0.4,
                 start_scale,
+                end_scale: Vec3::ONE,
             },
             Mesh3d(rings.slam.clone()),
             MeshMaterial3d(rings.hook.clone()),
