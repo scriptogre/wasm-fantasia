@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 
-use game_client_models::{GameplayCleanup, Screen, ServerTarget, is_entering_connecting, is_entering_game_over};
+use game_client_models::{InRun, Screen, ServerTarget};
 
 pub mod combat;
 mod connection;
@@ -116,34 +116,16 @@ impl Plugin for NetworkingPlugin {
                 connection::cleanup_connecting_exit,
             )
             .add_systems(
-                OnExit(Screen::Gameplay),
+                OnExit(InRun),
                 (
                     (
                         connection::disconnect_from_spacetimedb,
                         connection::remove_server_target,
                     )
                         .run_if(is_server_connected)
-                        .run_if(not(is_entering_game_over)),
-                    reconcile::reset_entity_map
-                        .run_if(not(is_entering_game_over)),
-                )
-                    .before(GameplayCleanup),
-            )
-            .add_systems(
-                OnExit(Screen::GameOver),
-                (
-                    // On restart (→ Connecting), on_restart_run already disconnected
-                    // and we need ServerTarget + GameMode to survive for reconnection.
-                    // On quit (→ Title), run full networking teardown.
-                    (
-                        connection::disconnect_from_spacetimedb,
-                        connection::remove_server_target,
-                    )
-                        .run_if(is_server_connected)
-                        .run_if(not(is_entering_connecting)),
+                        .run_if(not(in_state(Screen::Connecting))),
                     reconcile::reset_entity_map,
-                )
-                    .before(GameplayCleanup),
+                ),
             );
 
         app.add_observer(combat::send_attack_to_server)

@@ -41,6 +41,7 @@ fn setup_animus_scene(
 
     // Spawn floor with collision
     commands.spawn((
+        DespawnOnExit(InRun),
         Name::new("AnimusFloor"),
         Mesh3d(floor_mesh),
         MeshMaterial3d(floor_material),
@@ -58,6 +59,7 @@ fn setup_animus_scene(
         colors::NEUTRAL900,
     );
     commands.spawn((
+        DespawnOnExit(InRun),
         Gizmo {
             handle: grids.add(grid),
             line_config: GizmoLineConfig {
@@ -76,6 +78,7 @@ fn setup_animus_scene(
     });
 
     commands.spawn((
+        DespawnOnExit(InRun),
         DirectionalLight {
             color: Color::WHITE,
             illuminance: 4000.0,

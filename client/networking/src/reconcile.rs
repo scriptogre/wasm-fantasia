@@ -13,11 +13,11 @@ use super::generated::enemy_table::EnemyTableAccess;
 use super::generated::enemy_type::Enemy as ServerEnemy;
 use super::generated::player_table::PlayerTableAccess;
 use super::generated::player_type::Player as ServerPlayer;
-use game_client_models::Player as LocalPlayer;
 use game_client_models::combat::{
     Combatant, Dying, Enemy, EnemyBehavior, EnemyType, Health, Stat, Stats,
 };
 use game_client_models::player::RemotePlayer;
+use game_client_models::{InRun, Player as LocalPlayer};
 
 // =============================================================================
 // Components
@@ -308,6 +308,7 @@ pub(super) fn drain_db_events(
                 let enemy_type = EnemyType::from_u8(enemy.enemy_type);
                 let entity = commands
                     .spawn((
+                        DespawnOnExit(InRun),
                         Name::new(format!("Enemy_{}", enemy.id)),
                         ServerId::Enemy(enemy.id),
                         WorldEntity {
@@ -410,6 +411,7 @@ pub(super) fn drain_db_events(
                 {
                     let entity = commands
                         .spawn((
+                            DespawnOnExit(InRun),
                             Name::new(format!("RemotePlayer_{:?}", player.identity)),
                             ServerId::Player(player.identity),
                             WorldEntity {
@@ -468,6 +470,7 @@ pub(super) fn drain_db_events(
                         // Player came online — spawn
                         let entity = commands
                             .spawn((
+                                DespawnOnExit(InRun),
                                 Name::new(format!("RemotePlayer_{:?}", identity)),
                                 ServerId::Player(identity),
                                 WorldEntity {

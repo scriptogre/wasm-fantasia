@@ -9,7 +9,7 @@ use bevy_hanabi::prelude::{
 use bevy_open_vat::material::VatStandardMaterial as VatMaterial;
 
 use crate::combat::{AttackIntent, HitLanded, MeshHeight, VFX_ARC_DEGREES, VFX_RANGE};
-use crate::models::Session;
+use crate::models::{InRun, Session};
 
 use crate::player::control::{Footstep, GroundPoundImpact, JumpLaunched, LandingImpact};
 
@@ -221,7 +221,12 @@ fn on_phantom_fist(
     };
     let start_scale = Vec3::new(0.4, 1.0, 0.4);
     commands.spawn((
-        ArcSlash { timer: 0.0, duration, start_scale },
+        DespawnOnExit(InRun),
+        ArcSlash {
+            timer: 0.0,
+            duration,
+            start_scale,
+        },
         Mesh3d(mesh.clone()),
         MeshMaterial3d(material.clone()),
         Transform::from_translation(tf.translation + Vec3::Y * 0.3)
@@ -312,6 +317,7 @@ fn on_debug_hitbox(
     let pos = tf.translation + Vec3::Y * 0.1;
 
     commands.spawn((
+        DespawnOnExit(InRun),
         DebugHitbox {
             timer: 0.0,
             duration: 0.5,
@@ -736,6 +742,7 @@ fn on_jump_vfx(
 
     if let Some(effects) = effects {
         commands.spawn((
+            DespawnOnExit(InRun),
             ParticleEffect::new(effects.jump_dust_cloud.clone()),
             EffectMaterial {
                 images: vec![effects.smoke_texture.clone()],
@@ -764,6 +771,7 @@ fn on_jump_vfx(
             let scale = rand::Rng::random_range(&mut rng, 0.5..1.2);
 
             commands.spawn((
+                DespawnOnExit(InRun),
                 DebrisChunk {
                     timer: 0.0,
                     duration: 2.0,
@@ -793,6 +801,7 @@ fn on_landing_vfx(
     if let Some(effects) = effects {
         let scale = 0.8 + 1.2 * t;
         commands.spawn((
+            DespawnOnExit(InRun),
             ParticleEffect::new(effects.landing_impact.clone()),
             Transform::from_translation(pos).with_scale(Vec3::splat(scale)),
         ));
@@ -811,7 +820,12 @@ fn on_ground_pound_vfx(
     if let Some(rings) = rings {
         let start_scale = Vec3::new(0.1, 1.0, 0.1);
         commands.spawn((
-            ArcSlash { timer: 0.0, duration: 0.4, start_scale },
+            DespawnOnExit(InRun),
+            ArcSlash {
+                timer: 0.0,
+                duration: 0.4,
+                start_scale,
+            },
             Mesh3d(rings.slam.clone()),
             MeshMaterial3d(rings.hook.clone()),
             Transform::from_translation(pos + Vec3::Y * 0.4).with_scale(start_scale),
@@ -820,6 +834,7 @@ fn on_ground_pound_vfx(
 
     if let Some(effects) = effects {
         commands.spawn((
+            DespawnOnExit(InRun),
             ParticleEffect::new(effects.ground_pound.clone()),
             Transform::from_translation(pos),
         ));
@@ -841,6 +856,7 @@ fn on_footstep_dust(
     let scale = if event.is_sprinting { 1.8 } else { 0.8 };
 
     commands.spawn((
+        DespawnOnExit(InRun),
         ParticleEffect::new(effects.dust_burst.clone()),
         Transform::from_translation(pos).with_scale(Vec3::splat(scale)),
     ));
@@ -866,6 +882,7 @@ fn on_impact_vfx(
     let impact_pos = target_transform.translation + Vec3::Y * center_mass;
 
     commands.spawn((
+        DespawnOnExit(InRun),
         ParticleEffect::new(effects.hit_spark.clone()),
         Transform::from_translation(impact_pos),
     ));

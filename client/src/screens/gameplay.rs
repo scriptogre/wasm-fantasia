@@ -9,28 +9,9 @@ use crate::networking::generated::{
 
 pub(super) fn plugin(app: &mut App) {
     app.insert_resource(Modals(Vec::default()))
-        .add_systems(PostStartup, mark_startup_entities_persistent)
-        .add_systems(OnEnter(Screen::Gameplay), spawn_gameplay_ui)
         .add_systems(
-            OnExit(Screen::Gameplay),
-            (
-                unpause_server_on_exit,
-                strip_input_contexts,
-                cleanup_gameplay_entities,
-            )
-                .chain()
-                .run_if(not(is_entering_game_over))
-                .in_set(GameplayCleanup),
-        )
-        .add_systems(
-            OnExit(Screen::GameOver),
-            (
-                unpause_server_on_exit,
-                strip_input_contexts,
-                cleanup_gameplay_entities,
-            )
-                .chain()
-                .in_set(GameplayCleanup),
+            OnExit(InRun),
+            (unpause_server_on_exit, strip_input_contexts),
         )
         .add_systems(
             Update,
@@ -41,17 +22,6 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(toggle_pause)
         .add_observer(trigger_menu_toggle_on_esc)
         .add_observer(toggle_mute);
-}
-
-/// Runs once after Startup — marks every existing entity as [`Persistent`]
-/// so it survives gameplay exit cleanup.
-fn mark_startup_entities_persistent(
-    all_entities: Query<Entity, Without<Persistent>>,
-    mut commands: Commands,
-) {
-    for entity in all_entities.iter() {
-        commands.entity(entity).insert(Persistent);
-    }
 }
 
 /// Ensure the server is unpaused when leaving gameplay.
@@ -71,32 +41,7 @@ fn unpause_server_on_exit(
     next_pause.set(PauseState::Running);
 }
 
-/// Nuclear cleanup on gameplay exit: despawn every root entity that wasn't
-/// marked [`Persistent`]. Filters out `ChildOf` to avoid double-despawn
-/// warnings (`despawn()` is recursive in Bevy 0.17), and `FirewheelNode`
-/// because bevy_seedling's audio graph holds internal references that
-/// outlive the ECS entity — let the audio system manage its own lifecycle.
-fn cleanup_gameplay_entities(
-    entities: Query<
-        Entity,
-        (
-            Without<Persistent>,
-            Without<ChildOf>,
-            Without<FirewheelNode>,
-        ),
-    >,
-    mut commands: Commands,
-) {
-    for entity in entities.iter() {
-        commands.entity(entity).try_despawn();
-    }
-}
-
-fn spawn_gameplay_ui() {}
-
-/// Remove input contexts before nuclear despawn so their `On<Remove>` observers
-/// fire while entities are still fully alive (avoids stale-entity panics from
-/// `despawn_related::<Actions<_>>`).
+/// Remove input actions while their owner still exists.
 fn strip_input_contexts(
     players: Query<Entity, With<PlayerCtx>>,
     modals: Query<Entity, With<ModalCtx>>,

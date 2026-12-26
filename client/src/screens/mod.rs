@@ -9,7 +9,7 @@ mod settings;
 mod title;
 
 pub fn plugin(app: &mut App) {
-    app.init_state::<Screen>();
+    app.init_state::<Screen>().add_computed_state::<InRun>();
 
     app.add_plugins((
         camera::plugin,

@@ -19,13 +19,13 @@ pub fn click_pop_modal(on: On<Activate>, mut commands: Commands) {
 fn spawn_modal(modal: &Modal, touch: bool, commands: &mut Commands) {
     match modal {
         Modal::Main => {
-            commands.spawn((ModalPage, menu_modal(touch)));
+            commands.spawn((DespawnOnExit(InRun), ModalPage, menu_modal(touch)));
         }
         Modal::Settings => {
-            commands.spawn((ModalPage, settings_modal()));
+            commands.spawn((DespawnOnExit(InRun), ModalPage, settings_modal()));
         }
         Modal::Runes => {
-            commands.spawn((ModalPage, super::runes::runes_ui()));
+            commands.spawn((DespawnOnExit(InRun), ModalPage, super::runes::runes_ui()));
         }
     }
 }

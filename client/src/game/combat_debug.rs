@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use crate::combat::{DamageDealt, Died, Enemy, Health, PlayerCombatant};
 use crate::models::combat::{Stat, Stats};
-use crate::models::{PauseState, Player as LocalPlayer, Screen, Session};
+use crate::models::{InRun, PauseState, Player as LocalPlayer, Screen, Session};
 use crate::networking::ServerDiagnostics;
 use crate::ui::{colors, fonts, size};
 
@@ -106,6 +106,7 @@ pub fn plugin(app: &mut App) {
 
 fn spawn_panel(mut commands: Commands) {
     commands.spawn((
+        DespawnOnExit(InRun),
         DebugPanel,
         Node {
             position_type: PositionType::Absolute,

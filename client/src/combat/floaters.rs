@@ -4,7 +4,7 @@ use bevy::transform::TransformSystems;
 
 use crate::combat::{DamageDealt, Died, HitLanded};
 use crate::combat::{Enemy, Health, LiveEnemy};
-use crate::models::{GameMode, SceneCamera};
+use crate::models::{GameMode, InRun, SceneCamera};
 use crate::networking::CombatEvent;
 use crate::ui::colors::{AMBER, NEUTRAL100, VOID};
 
@@ -133,6 +133,7 @@ fn spawn_damage_number(commands: &mut Commands, world_pos: Vec3, damage: f32, is
     }
 
     commands.spawn((
+        DespawnOnExit(InRun),
         DamageNumber {
             timer: 0.0,
             is_crit,
@@ -262,6 +263,7 @@ fn on_enemy_damaged(
 
     commands
         .spawn((
+            DespawnOnExit(InRun),
             EnemyHealthBar {
                 target: event.target,
                 visible_timer: VISIBILITY_DURATION,

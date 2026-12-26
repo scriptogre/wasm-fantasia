@@ -103,6 +103,7 @@ pub fn spawn_player(
 
     commands
         .spawn((
+            DespawnOnExit(InRun),
             pos,
             player,
             ThirdPersonCameraTarget,

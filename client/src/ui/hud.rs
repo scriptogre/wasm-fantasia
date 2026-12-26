@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use crate::combat::Health;
-use crate::models::{GameMode, Player, Screen, combat::Stats};
+use crate::models::{GameMode, InRun, Player, Screen, combat::Stats};
 use crate::networking::ServerEntityMap;
 use crate::ui::colors::{ALERT, AMBER, INK, PAPER};
 use crate::ui::fonts::SEMIBOLD;
@@ -50,6 +50,7 @@ pub fn plugin(app: &mut App) {
 fn spawn_hud(mut commands: Commands, mode: Res<GameMode>) {
     let solo = *mode == GameMode::Singleplayer;
     commands.spawn((
+        DespawnOnExit(InRun),
         Name::new("Combat HUD"),
         Node {
             position_type: PositionType::Absolute,
@@ -101,6 +102,7 @@ fn spawn_hud(mut commands: Commands, mode: Res<GameMode>) {
         ],
     ));
     commands.spawn((
+        DespawnOnExit(InRun),
         Name::new("Player HUD"),
         Node {
             position_type: PositionType::Absolute,
