@@ -1,9 +1,6 @@
 //! Development tools for the game. This plugin is only enabled in dev builds.
 use super::*;
-use bevy::{
-    dev_tools::states::log_transitions,
-    input::common_conditions::{input_just_pressed, input_toggle_active},
-};
+use bevy::input::common_conditions::{input_just_pressed, input_toggle_active};
 use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 
 pub(super) fn plugin(app: &mut App) {
@@ -13,10 +10,7 @@ pub(super) fn plugin(app: &mut App) {
         )
         .add_systems(
             Update,
-            (
-                log_transitions::<Screen>,
-                tab_trigger_system.run_if(input_just_pressed(KeyCode::F3)),
-            ),
+            tab_trigger_system.run_if(input_just_pressed(KeyCode::F3)),
         )
         .add_observer(toggle_debug_ui);
 }
@@ -24,6 +18,6 @@ pub(super) fn plugin(app: &mut App) {
 fn tab_trigger_system(mut commands: Commands) {
     commands.trigger(ToggleDebugUi);
 }
-fn toggle_debug_ui(_: On<ToggleDebugUi>, mut options: ResMut<UiDebugOptions>) {
+fn toggle_debug_ui(_: On<ToggleDebugUi>, mut options: ResMut<GlobalUiDebugOptions>) {
     options.toggle();
 }

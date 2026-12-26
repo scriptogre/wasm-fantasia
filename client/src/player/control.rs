@@ -3,8 +3,9 @@ use crate::combat::{Enemy, LiveEnemy};
 
 pub const IDLE_TO_RUN_TRESHOLD: f32 = 0.01;
 pub const JUMP_HEIGHT: f32 = 2.0;
-/// Long enough that a tap anywhere in a swing queues the next one.
-const BUFFER_DURATION: f32 = 0.35;
+fn input_window() -> Timer {
+    Timer::new(std::time::Duration::from_millis(350), TimerMode::Once)
+}
 
 pub use crate::combat::{GroundPoundImpact, LandingImpact};
 
@@ -22,13 +23,13 @@ pub struct AirborneTracker {
 
 #[derive(Resource, Default)]
 pub struct InputBuffer {
-    pub jump: Option<f32>,
-    pub attack: Option<f32>,
+    jump: Option<Timer>,
+    pub attack: Option<Timer>,
 }
 
 impl InputBuffer {
     pub fn buffer_attack(&mut self) {
-        self.attack = Some(BUFFER_DURATION);
+        self.attack = Some(input_window());
     }
 }
 
@@ -81,17 +82,13 @@ fn reset_controls(mut buffer: ResMut<InputBuffer>, mut jump: ResMut<JumpState>) 
 }
 
 fn tick_input_buffer(time: Res<Time>, mut buffer: ResMut<InputBuffer>) {
-    let dt = time.delta_secs();
-    if let Some(remaining) = &mut buffer.jump {
-        *remaining -= dt;
-        if *remaining <= 0.0 {
-            buffer.jump = None;
-        }
-    }
-    if let Some(remaining) = &mut buffer.attack {
-        *remaining -= dt;
-        if *remaining <= 0.0 {
-            buffer.attack = None;
+    let InputBuffer { jump, attack } = &mut *buffer;
+    for input in [jump, attack] {
+        if input
+            .as_mut()
+            .is_some_and(|timer| timer.tick(time.delta()).is_finished())
+        {
+            *input = None;
         }
     }
 }
@@ -184,7 +181,7 @@ fn plan_dash(gap: Vec3, time_left: f32) -> Vec3 {
 }
 
 fn buffer_jump(_: On<Start<Jump>>, mut buffer: ResMut<InputBuffer>) {
-    buffer.jump = Some(BUFFER_DURATION);
+    buffer.jump = Some(input_window());
 }
 
 /// Leap. With full Fury the leap becomes a Slam.

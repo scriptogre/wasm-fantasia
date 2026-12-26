@@ -1,10 +1,13 @@
 [workspace]
 members = ["core", "client", "client/models", "client/networking", "server"]
+# The server uses standalone physics. Do not resolve the fork’s Bevy examples.
+exclude = ["crates/avian"]
 resolver = "2"
 
 [workspace.dependencies]
+bevy = { version = "=0.20.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
-glam = "0.30"
+glam = "0.33.2"
 
 [workspace.lints.clippy]
 too_many_arguments = "allow"
@@ -16,10 +19,8 @@ nonstandard_macro_braces = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [patch.crates-io]
-firewheel-web-audio = { path = "crates/firewheel-web-audio" }
 tokio-tungstenite-wasm = { path = "crates/tokio-tungstenite-wasm" }
 bevy_third_person_camera = { path = "crates/bevy_third_person_camera" }
-bevy-tnua-avian3d = { path = "crates/bevy-tnua-avian3d" }
 
 [profile.dev]
 opt-level = 1

@@ -48,16 +48,17 @@ pub(super) fn plugin(app: &mut App) {
             Update,
             (
                 populate_settings.run_if(
-                    resource_changed::<ActiveTab>.or(any_match_filter::<Added<TabContent>>),
+                    resource_changed::<ActiveTab>.or_else(any_match_filter::<Added<TabContent>>),
                 ),
                 apply_settings.run_if(resource_changed::<Settings>),
                 update_settings_layout.run_if(any_match_filter::<With<SettingsLayout>>),
-                update_controls
-                    .run_if(resource_changed::<Settings>.or(any_match_filter::<Added<Setting>>)),
+                update_controls.run_if(
+                    resource_changed::<Settings>.or_else(any_match_filter::<Added<Setting>>),
+                ),
                 update_save_state.run_if(
                     resource_changed::<Settings>
-                        .or(resource_changed::<SavedSettings>)
-                        .or(any_match_filter::<Added<SaveButton>>),
+                        .or_else(resource_changed::<SavedSettings>)
+                        .or_else(any_match_filter::<Added<SaveButton>>),
                 ),
             )
                 .chain(),
@@ -564,6 +565,7 @@ fn build_slider(setting: Setting) -> impl Bundle {
         setting,
         Slider {
             track_click: TrackClick::Snap,
+            ..default()
         },
         SliderRange::new(min, max),
         SliderStep(step),

@@ -69,8 +69,8 @@ fn spawn_hud(mut commands: Commands, mode: Res<GameMode>) {
                 Objective,
                 Text::default(),
                 TextFont {
-                    font: SEMIBOLD,
-                    font_size: 17.0,
+                    font: SEMIBOLD.into(),
+                    font_size: (17.0).into(),
                     ..default()
                 },
                 TextColor(INK)
@@ -134,9 +134,9 @@ fn spawn_hud(mut commands: Commands, mode: Res<GameMode>) {
                 HudHealthText,
                 Text::new("100"),
                 TextFont {
-                    font: SEMIBOLD,
+                    font: SEMIBOLD.into(),
                     weight: bevy::text::FontWeight::SEMIBOLD,
-                    font_size: 16.0,
+                    font_size: (16.0).into(),
                     ..default()
                 },
                 TextColor(INK),

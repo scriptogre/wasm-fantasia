@@ -1,4 +1,3 @@
-use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_hanabi::prelude::{
     self as hanabi, AccelModifier, ColorBlendMask, ColorBlendMode, ColorOverLifetimeModifier,
@@ -7,15 +6,12 @@ use bevy_hanabi::prelude::{
     SetPositionSphereModifier, SetVelocitySphereModifier, ShapeDimension, SizeOverLifetimeModifier,
     SpawnerSettings,
 };
-use bevy_open_vat::prelude::OpenVatExtension;
+use bevy_open_vat::material::VatStandardMaterial as VatMaterial;
 
 use crate::combat::{AttackIntent, HitLanded, MeshHeight, VFX_ARC_DEGREES, VFX_RANGE};
 use crate::models::Session;
-use crate::rendering::VatMeshLink;
 
 use crate::player::control::{Footstep, GroundPoundImpact, JumpLaunched, LandingImpact};
-
-type VatMaterial = ExtendedMaterial<StandardMaterial, OpenVatExtension>;
 
 pub fn plugin(app: &mut App) {
     app.add_observer(on_hit_flash)
@@ -46,14 +42,13 @@ pub fn plugin(app: &mut App) {
 #[derive(Component)]
 #[component(storage = "SparseSet")]
 struct HitFlash {
-    timer: f32,
-    duration: f32,
+    timer: Timer,
     shared_material: Handle<VatMaterial>,
 }
 
 fn on_hit_flash(
     on: On<HitLanded>,
-    vat_links: Query<&VatMeshLink>,
+    children: Query<&Children>,
     vat_meshes: Query<(&MeshMaterial3d<VatMaterial>, Option<&HitFlash>)>,
     vat_state: Option<Res<crate::rendering::VatEnemyState>>,
     mut commands: Commands,
@@ -68,12 +63,12 @@ fn on_hit_flash(
         return;
     };
 
-    let Ok(vat_link) = vat_links.get(event.target) else {
+    let Ok(meshes) = children.get(event.target) else {
         return;
     };
 
     // Apply flash to all LOD mesh children
-    for &mesh_entity in &vat_link.0 {
+    for mesh_entity in meshes.iter() {
         let Ok((mat_handle, existing_flash)) = vat_meshes.get(mesh_entity) else {
             continue;
         };
@@ -87,8 +82,7 @@ fn on_hit_flash(
         commands.entity(mesh_entity).try_insert((
             MeshMaterial3d(vat_state.flash_material.clone()),
             HitFlash {
-                timer: 0.0,
-                duration: event.feedback.flash_duration,
+                timer: Timer::from_seconds(event.feedback.flash_duration, TimerMode::Once),
                 shared_material: shared_handle,
             },
         ));
@@ -101,9 +95,7 @@ fn tick_hit_flash(
     mut commands: Commands,
 ) {
     for (entity, mut flash) in flashing.iter_mut() {
-        flash.timer += time.delta_secs();
-
-        if flash.timer >= flash.duration {
+        if flash.timer.tick(time.delta()).just_finished() {
             // Restore original material — don't remove the flash material asset,
             // it's shared across all enemies (pre-allocated in VatEnemyState).
             commands
@@ -482,7 +474,7 @@ pub fn make_jump_dust_cloud() -> EffectAsset {
         speed: writer.lit(12.0).uniform(writer.lit(22.0)).expr(),
     };
 
-    let texture_slot = writer.lit(0u32).expr();
+    let texture_slot = 0;
     let random_rotation = writer
         .lit(0.0)
         .uniform(writer.lit(std::f32::consts::TAU))
@@ -504,7 +496,7 @@ pub fn make_jump_dust_cloud() -> EffectAsset {
     size_grad.add_key(1.0, Vec3::splat(6.5));
 
     let mut module = writer.finish();
-    module.add_texture_slot("smoke");
+    module.add_texture_slot("smoke", hanabi::SlotDimension::D2);
 
     EffectAsset::new(256, SpawnerSettings::once(60.0.into()), module)
         .with_name("jump_dust_cloud")

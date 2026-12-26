@@ -10,12 +10,12 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(Update, activate_quick_taps);
     app.add_systems(Update, (style_buttons, style_focus, scroll_menus))
         .add_observer(
-            |on: On<Pointer<Press>>,
+            |on: On<PointerPress>,
              focusable: Query<(), With<TabIndex>>,
              mut focus: ResMut<InputFocus>,
              mut visible: ResMut<InputFocusVisible>| {
                 if focusable.contains(on.entity) {
-                    focus.set(on.entity);
+                    focus.set(on.entity, bevy::input_focus::FocusCause::Pressed);
                     visible.0 = false;
                 }
             },
@@ -36,7 +36,7 @@ pub(super) fn plugin(app: &mut App) {
             },
         )
         .add_observer(
-            |on: On<Pointer<Drag>>, mut scroll: Query<&mut ScrollPosition, With<MenuScroll>>| {
+            |on: On<PointerDrag>, mut scroll: Query<&mut ScrollPosition, With<MenuScroll>>| {
                 if let Ok(mut scroll) = scroll.get_mut(on.entity) {
                     scroll.y -= on.delta.y;
                 }
@@ -46,14 +46,14 @@ pub(super) fn plugin(app: &mut App) {
 
 // Bevy sends Click to the previous frame's target. A one-frame touch has none.
 fn activate_quick_taps(
-    mut presses: MessageReader<Pointer<Press>>,
+    mut presses: MessageReader<PointerPress>,
     touches: Res<Touches>,
     buttons: Query<(), (With<Button>, With<Pressed>, Without<InteractionDisabled>)>,
     mut commands: Commands,
 ) {
     for press in presses.read() {
         let entity = press.entity;
-        if let Some(id) = press.pointer_id.get_touch_id()
+        if let Some(id) = press.pointer.id.get_touch_id()
             && touches.just_released(id)
             && buttons.contains(entity)
         {

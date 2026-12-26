@@ -37,7 +37,7 @@ pub fn plugin(app: &mut App) {
     .add_systems(
         Update,
         (tick_status, tick_players, tick_ping)
-            .run_if(in_state(Screen::Gameplay).and(is_multiplayer_mode)),
+            .run_if(in_state(Screen::Gameplay).and_then(is_multiplayer_mode)),
     );
 }
 

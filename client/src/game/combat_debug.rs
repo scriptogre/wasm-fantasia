@@ -240,9 +240,9 @@ fn spawn_title(commands: &mut Commands, panel: Entity, text: impl Into<String>) 
         ChildOf(panel),
         Text::new(text),
         TextFont {
-            font: fonts::SEMIBOLD,
+            font: fonts::SEMIBOLD.into(),
             weight: bevy::text::FontWeight::SEMIBOLD,
-            font_size: size::CAPTION_SIZE,
+            font_size: (size::CAPTION_SIZE).into(),
             ..default()
         },
         TextColor(colors::INK),
@@ -255,7 +255,7 @@ fn spawn_body(commands: &mut Commands, panel: Entity, text: impl Into<String>) {
         ChildOf(panel),
         Text::new(text),
         TextFont {
-            font_size: 14.0,
+            font_size: (14.0).into(),
             ..default()
         },
         TextColor(colors::INK_SOFT),

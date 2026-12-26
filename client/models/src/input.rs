@@ -164,113 +164,91 @@ pub struct RightTab;
 #[action_output(bool)]
 pub struct LeftTab;
 
-pub fn add_player_ctx(add: On<Add, PlayerCtx>, mut commands: Commands) {
-    debug!("PlayerCtx added to {:?}", add.entity);
-    let mut e = commands.entity(add.entity);
-
-    e.insert(actions!(PlayerCtx[
-        (
-            Action::<Pan>::new(),
-            ActionSettings {
-                require_reset: true,
-                ..Default::default()
-            },
-            Bindings::spawn((
-                Spawn((Binding::mouse_motion(),Scale::splat(0.1), Negate::all())),
-                Axial::right_stick().with((Scale::splat(2.0), Negate::x())) ,
-            )),
-        ),
-
-        (
-            Action::<Navigate>::new(),
-            DeadZone::default(),
-            Bindings::spawn(( Cardinal::wasd_keys(), Cardinal::arrows(), Axial::left_stick() )),
-        ),
-        (
-            Action::<Crouch>::new(),
-            bindings![KeyCode::ControlLeft, GamepadButton::LeftTrigger2],
-        ),
-        (
-            Action::<Jump>::new(),
-            bindings![KeyCode::Space, GamepadButton::South],
-        ),
-        (
-            Action::<Sprint>::new(),
-            bindings![KeyCode::ShiftLeft, GamepadButton::LeftTrigger],
-        ),
-        (
-            Action::<Attack>::new(),
-            bindings![MouseButton::Left, GamepadButton::North],
-        ),
-
-        (
-            Action::<Pause>::new(),
-            bindings![KeyCode::KeyP],
-        ),
-        (
-            Action::<Mute>::new(),
-            bindings![KeyCode::KeyM],
-        ),
-        (
-            Action::<Escape>::new(),
-            ActionSettings {
-                require_reset: true,
-                ..Default::default()
-            },
-            bindings![KeyCode::Escape, GamepadButton::Start],
-        ),
-        (
-            Action::<SpawnEnemy>::new(),
-            bindings![KeyCode::KeyE, GamepadButton::RightThumb],
-        ),
-        (
-            Action::<ClearEnemies>::new(),
-            bindings![KeyCode::KeyQ],
-        ),
-    ]));
+fn pan_bindings() -> impl SceneList {
+    bsn_list! {
+        Binding::mouse_motion() ~Scale::splat(0.1) ~Negate::all()
+        --
+        {preset::axial::new(
+            (GamepadAxis::RightStickX, Scale::splat(2.0), Negate::x()),
+            (GamepadAxis::RightStickY, Scale::splat(2.0), Negate::x()),
+        )}
+    }
 }
 
-fn rm_player_ctx(rm: On<Remove, PlayerCtx>, mut commands: Commands) {
+pub fn add_player_ctx(add: On<Add<PlayerCtx>>, mut commands: Commands) {
+    commands.entity(add.entity).apply_scene(bsn! {
+        Actions<PlayerCtx> [
+            Action::<Pan>::new()
+            ActionSettings { require_reset: true }
+            Bindings [{pan_bindings()}]
+            --
+            Action::<Navigate>::new()
+            DeadZone
+            Bindings [
+                {preset::cardinal::wasd_keys()}
+                --
+                {preset::cardinal::arrows()}
+                --
+                {preset::axial::left_stick()}
+            ]
+            --
+            Action::<Crouch>::new()
+            Bindings [Binding(KeyCode::ControlLeft) -- Binding(GamepadButton::LeftTrigger2)]
+            --
+            Action::<Jump>::new()
+            Bindings [Binding(KeyCode::Space) -- Binding(GamepadButton::South)]
+            --
+            Action::<Sprint>::new()
+            Bindings [Binding(KeyCode::ShiftLeft) -- Binding(GamepadButton::LeftTrigger)]
+            --
+            Action::<Attack>::new()
+            Bindings [Binding(MouseButton::Left) -- Binding(GamepadButton::North)]
+            --
+            Action::<Pause>::new()
+            Bindings [Binding(KeyCode::KeyP)]
+            --
+            Action::<Mute>::new()
+            Bindings [Binding(KeyCode::KeyM)]
+            --
+            Action::<Escape>::new()
+            ActionSettings { require_reset: true }
+            Bindings [Binding(KeyCode::Escape) -- Binding(GamepadButton::Start)]
+            --
+            Action::<SpawnEnemy>::new()
+            Bindings [Binding(KeyCode::KeyE) -- Binding(GamepadButton::RightThumb)]
+            --
+            Action::<ClearEnemies>::new()
+            Bindings [Binding(KeyCode::KeyQ)]
+        ]
+    });
+}
+
+fn rm_player_ctx(rm: On<Remove<PlayerCtx>>, mut commands: Commands) {
     commands
         .entity(rm.entity)
         .despawn_related::<Actions<PlayerCtx>>();
 }
 
-fn add_modal_ctx(add: On<Add, ModalCtx>, mut commands: Commands) {
-    commands.entity(add.entity).insert((
-        ContextPriority::<ModalCtx>::new(1),
-        actions!(ModalCtx[
-            (
-                Action::<NavigateModal>::new(),
-                ActionSettings {
-                    require_reset: true,
-                    ..Default::default()
-                },
-                Bindings::spawn((
-                    Spawn((Binding::mouse_motion(),Scale::splat(0.1), Negate::all())),
-                    Axial::right_stick().with((Scale::splat(2.0), Negate::x())) ,
-                )),
-            ),
-        (
-            Action::<Select>::new(),
-            bindings![KeyCode::Enter, GamepadButton::South],
-        ),
-        (
-            Action::<RightTab>::new(),
-            bindings![KeyCode::BracketRight, GamepadButton::RightTrigger],
-        ),
-        (
-            Action::<LeftTab>::new(),
-            bindings![KeyCode::BracketLeft, GamepadButton::LeftTrigger],
-        ),
-        (
-            Action::<Escape>::new(),
-                ActionSettings {
-                    require_reset: true,
-                    ..Default::default()
-                },
-            bindings![KeyCode::Escape, GamepadButton::Select],
-        ),
-        ]),
-    ));
+fn add_modal_ctx(add: On<Add<ModalCtx>>, mut commands: Commands) {
+    commands.entity(add.entity).apply_scene(bsn! {
+        ContextPriority::<ModalCtx>::new(1)
+        Actions<ModalCtx> [
+            Action::<NavigateModal>::new()
+            ActionSettings { require_reset: true }
+            Bindings [{pan_bindings()}]
+            --
+            Action::<Select>::new()
+            Bindings [Binding(KeyCode::Enter) -- Binding(GamepadButton::South)]
+            --
+            Action::<RightTab>::new()
+            Bindings [Binding(KeyCode::BracketRight) -- Binding(GamepadButton::RightTrigger)]
+            --
+            Action::<LeftTab>::new()
+            Bindings [Binding(KeyCode::BracketLeft) -- Binding(GamepadButton::LeftTrigger)]
+            --
+            Action::<Escape>::new()
+            ActionSettings { require_reset: true }
+            Bindings [Binding(KeyCode::Escape) -- Binding(GamepadButton::Select)]
+        ]
+    });
 }

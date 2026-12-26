@@ -26,9 +26,9 @@ fn setup_menu(
             .height(Px(52.0))
             .palette_set(PaletteSet::selected())
             .font(TextFont {
-                font: fonts::SEMIBOLD,
+                font: fonts::SEMIBOLD.into(),
                 weight: bevy::text::FontWeight::SEMIBOLD,
-                font_size: 18.0,
+                font_size: (18.0).into(),
                 ..default()
             })
     };

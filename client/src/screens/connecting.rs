@@ -22,6 +22,7 @@ struct ConnectionLog {
     showed_target: bool,
     saw_resource: bool,
     saw_identity: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     saw_ready: bool,
 }
 
@@ -110,7 +111,7 @@ fn spawn_connecting_screen(
         DespawnOnExit(Screen::Connecting),
         GlobalZIndex(1),
         sheet(
-            header("Connecting", size::HEADER_SIZE),
+            header(Props::new("Connecting").width(Percent(100.0)), size::HEADER_SIZE),
             (
                 Node {
                     flex_direction: FlexDirection::Column,

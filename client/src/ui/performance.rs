@@ -6,6 +6,7 @@ use bevy::diagnostic::{
 };
 use bevy::input::common_conditions::input_just_pressed;
 use bevy::text::LineHeight;
+use bevy::time::common_conditions::on_real_timer;
 use std::time::Duration;
 use web_time::Instant;
 
@@ -15,10 +16,6 @@ const BENCHMARK_DURATION: Duration = Duration::from_secs(10);
 // ── Plugin ───────────────────────────────────────────────────────────────
 
 pub fn plugin(app: &mut App) {
-    app.insert_resource(StatsTimer(Timer::new(
-        REFRESH_INTERVAL,
-        TimerMode::Repeating,
-    )));
     app.init_resource::<CpuFrameTimer>();
     app.add_systems(First, mark_frame_start);
     app.add_systems(Last, mark_frame_end);
@@ -28,7 +25,9 @@ pub fn plugin(app: &mut App) {
     );
     app.add_systems(
         Update,
-        tick_stats_overlay.run_if(in_state(crate::models::Screen::Gameplay)),
+        tick_stats_overlay
+            .run_if(in_state(crate::models::Screen::Gameplay))
+            .run_if(on_real_timer(REFRESH_INTERVAL)),
     );
     app.add_systems(
         Update,
@@ -42,20 +41,11 @@ pub fn plugin(app: &mut App) {
 
 // ── CPU time tracking ───────────────────────────────────────────────────
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 struct CpuFrameTimer {
     frame_start: Option<Instant>,
     /// Smoothed CPU time in ms (exponential moving average)
     cpu_ms: f64,
-}
-
-impl Default for CpuFrameTimer {
-    fn default() -> Self {
-        Self {
-            frame_start: None,
-            cpu_ms: 0.0,
-        }
-    }
 }
 
 fn mark_frame_start(mut timer: ResMut<CpuFrameTimer>) {
@@ -74,9 +64,6 @@ fn mark_frame_end(mut timer: ResMut<CpuFrameTimer>) {
 
 #[derive(Component)]
 struct StatsOverlayText;
-
-#[derive(Resource)]
-struct StatsTimer(Timer);
 
 /// Developer stats under the HUD. Empty unless [`Session::diagnostics`] is on (F4 or Settings).
 fn spawn_stats_overlay(mut commands: Commands) {
@@ -101,8 +88,6 @@ fn spawn_stats_overlay(mut commands: Commands) {
 
 fn tick_stats_overlay(
     session: Res<Session>,
-    time: Res<Time<Real>>,
-    mut timer: ResMut<StatsTimer>,
     diag: Option<Res<ServerDiagnostics>>,
     ping: Option<Res<PingTracker>>,
     diagnostics: Res<DiagnosticsStore>,
@@ -118,11 +103,6 @@ fn tick_stats_overlay(
         }
         return;
     }
-    timer.0.tick(time.delta());
-    if !timer.0.just_finished() {
-        return;
-    }
-
     let fps = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|d| d.smoothed())
@@ -197,9 +177,9 @@ fn toggle_benchmark(
             BenchmarkOverlay,
             Text::new(format!("Benchmark {} s", BENCHMARK_DURATION.as_secs())),
             TextFont {
-                font: fonts::SEMIBOLD,
+                font: fonts::SEMIBOLD.into(),
                 weight: bevy::text::FontWeight::SEMIBOLD,
-                font_size: size::FONT_SIZE,
+                font_size: (size::FONT_SIZE).into(),
                 ..default()
             },
             TextColor(colors::INK),
