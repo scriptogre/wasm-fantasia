@@ -53,7 +53,7 @@ pub fn find_animation_player_descendant(
 }
 
 pub fn prepare_animations(
-    on: On<SceneInstanceReady>,
+    on: On<WorldInstanceReady>,
     models: Res<Models>,
     gltf_assets: Res<Assets<Gltf>>,
     children_q: Query<&Children>,

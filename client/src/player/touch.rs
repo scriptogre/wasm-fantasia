@@ -75,9 +75,9 @@ fn spawn_controls(mut commands: Commands) {
         (
             Text::new(text),
             TextFont {
-                font: fonts::SEMIBOLD,
+                font: fonts::SEMIBOLD.into(),
                 weight: bevy::text::FontWeight::SEMIBOLD,
-                font_size: size::CAPTION_SIZE,
+                font_size: (size::CAPTION_SIZE).into(),
                 ..default()
             },
             TextColor(colors::INK),
@@ -314,9 +314,9 @@ fn touch_input(
         };
         *mock = ActionMock::new(
             if fired {
-                ActionState::Fired
+                TriggerState::Fired
             } else {
-                ActionState::None
+                TriggerState::None
             },
             value,
             MockSpan::Manual,

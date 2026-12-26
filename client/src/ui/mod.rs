@@ -35,11 +35,7 @@ pub use widget::*;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins((
-        bevy::ui_widgets::UiWidgetsPlugins,
-        bevy::input_focus::InputDispatchPlugin,
         bevy::input_focus::tab_navigation::TabNavigationPlugin,
-    ));
-    app.add_plugins((
         widget::plugin,
         runes::plugin,
         prefabs::plugin,

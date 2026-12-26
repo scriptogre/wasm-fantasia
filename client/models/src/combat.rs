@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use game_core::combat::ComboStep;
 
 pub use game_core::combat::{attack_timing, hit_timing};
 
@@ -52,16 +53,20 @@ pub struct AttackState {
 }
 
 impl AttackState {
+    pub fn step(&self) -> ComboStep {
+        ComboStep::from_sequence(self.attack_count)
+    }
+
     pub fn get_animation(&self) -> crate::Animation {
-        match self.attack_count % 3 {
-            1 => crate::Animation::PunchJab,
-            2 => crate::Animation::PunchCross,
-            _ => crate::Animation::MeleeHook,
+        match self.step() {
+            ComboStep::Jab => crate::Animation::PunchJab,
+            ComboStep::Cross => crate::Animation::PunchCross,
+            ComboStep::Finisher => crate::Animation::MeleeHook,
         }
     }
 
     pub fn get_duration(&self) -> f32 {
-        if self.get_animation() == crate::Animation::MeleeHook {
+        if self.step() == ComboStep::Finisher {
             attack_timing::HOOK_DURATION
         } else {
             attack_timing::PUNCH_DURATION
@@ -91,7 +96,7 @@ impl AttackState {
 
     /// Clip speed that puts the fist on the enemy at the hit, then relaxes.
     pub fn clip_rate(&self) -> f32 {
-        let contact = if self.get_animation() == crate::Animation::MeleeHook {
+        let contact = if self.step() == ComboStep::Finisher {
             hit_timing::HOOK_CONTACT
         } else {
             hit_timing::PUNCH_CONTACT
@@ -110,9 +115,9 @@ impl AttackState {
     }
 
     /// Fire once, even when a long frame skips the whole recovery.
-    pub fn advance(&mut self, dt: f32) -> bool {
+    pub fn advance(&mut self, dt: f32, speed: f32) -> bool {
         let winding_up = self.in_windup();
-        self.remaining = (self.remaining - dt).max(0.0);
+        self.remaining = (self.remaining - dt * speed.max(0.1)).max(0.0);
         winding_up && !self.in_windup()
     }
 }
@@ -123,18 +128,35 @@ mod tests {
     use crate::Animation::*;
 
     #[test]
+    fn hit_and_recovery_follow_swing_speed() {
+        for speed in [1.0, 2.44] {
+            let mut state = AttackState::default();
+            for (hit, duration) in [(0.133, 0.38), (0.133, 0.38), (0.175, 0.50)] {
+                state.start_attack(None);
+                let before_contact = hit / speed - 0.001;
+                assert!(!state.advance(before_contact, speed));
+                assert!(state.advance(0.002, speed));
+                assert!(!state.advance((duration - hit) / speed - 0.002, speed));
+                assert!(state.is_attacking());
+                assert!(!state.advance(0.002, speed));
+                assert!(!state.is_attacking());
+            }
+        }
+    }
+
+    #[test]
     fn land_one_hit_per_swing_even_on_a_slow_frame() {
         let mut state = AttackState::default();
         for animation in [PunchJab, PunchCross, MeleeHook, PunchJab] {
             state.start_attack(None);
             assert_eq!(state.get_animation(), animation);
-            assert!(!state.advance(0.05));
-            assert!(state.advance(0.25));
-            assert!(!state.advance(0.5));
+            assert!(!state.advance(0.05, 1.0));
+            assert!(state.advance(0.25, 1.0));
+            assert!(!state.advance(0.5, 1.0));
             assert!(!state.is_attacking());
         }
         state.start_attack(None);
-        assert!(state.advance(1.0));
+        assert!(state.advance(1.0, 1.0));
     }
 }
 

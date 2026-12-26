@@ -1,11 +1,3 @@
-//! Bevy plugin for Rune script loading and execution.
-//!
-//! Wraps the `game_core::runtime` engine as Bevy resources and components,
-//! compiling `.rune` scripts at startup via `include_str!()`.
-//!
-//! In dev builds (`feature = "dev"`), scripts are loaded from the filesystem
-//! and hot-reloaded when `.rune` files change — no restart required.
-
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -20,150 +12,94 @@ pub struct ScriptRegistryRes(pub Arc<ScriptRegistry>);
 #[derive(Component, Clone, Debug, Default)]
 pub struct EntityBehaviors(pub Vec<String>);
 
-#[cfg(feature = "dev")]
+pub fn plugin(app: &mut App) {
+    app.insert_resource(ScriptRegistryRes(Arc::new(ScriptRegistry::build_builtin())));
+    #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+    app.add_plugins(hot_reload::plugin);
+}
+
+#[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
 mod hot_reload {
     use super::*;
-    use std::collections::HashMap;
-    use std::path::{Path, PathBuf};
-    use std::time::SystemTime;
+    use bevy::asset::{AssetLoader, AsyncReadExt, LoadContext, LoadedFolder, io::Reader};
 
-    /// Tracks script file modification times and polls for changes.
+    #[derive(Asset, TypePath)]
+    struct Script(String);
+
+    #[derive(TypePath)]
+    struct ScriptLoader;
+
+    impl AssetLoader for ScriptLoader {
+        type Asset = Script;
+        type Settings = ();
+        type Error = std::io::Error;
+
+        async fn load(
+            &self,
+            reader: &mut dyn Reader,
+            _: &(),
+            _: &mut LoadContext<'_>,
+        ) -> Result<Script, Self::Error> {
+            let mut source = String::new();
+            reader.read_to_string(&mut source).await?;
+            Ok(Script(source))
+        }
+
+        fn extensions(&self) -> &[&str] {
+            &["rune"]
+        }
+    }
+
     #[derive(Resource)]
-    pub struct ScriptWatcher {
-        script_dir: PathBuf,
-        last_modified: HashMap<PathBuf, SystemTime>,
-        check_timer: Timer,
+    struct Scripts(Handle<LoadedFolder>);
+
+    pub fn plugin(app: &mut App) {
+        app.init_asset::<Script>()
+            .register_asset_loader(ScriptLoader)
+            .add_systems(
+                Startup,
+                |mut commands: Commands, assets: Res<AssetServer>| {
+                    commands.insert_resource(Scripts(assets.load_folder("runes://")));
+                },
+            )
+            .add_systems(Update, reload);
     }
 
-    impl ScriptWatcher {
-        pub fn new(script_dir: PathBuf) -> Self {
-            Self {
-                script_dir,
-                last_modified: HashMap::new(),
-                check_timer: Timer::from_seconds(1.0, TimerMode::Repeating),
-            }
-        }
-    }
-
-    /// Walk `script_dir` for all `.rune` files, compile each, and return a
-    /// fresh [`ScriptRegistry`]. The registry key is the file stem (e.g.
-    /// `"crit"` for `behaviors/crit.rune`).
-    pub fn build_registry_from_files(script_dir: &Path) -> Result<ScriptRegistry, String> {
-        let mut registry = ScriptRegistry::new();
-
-        for subdir in &["behaviors", "abilities", "enemies"] {
-            let dir = script_dir.join(subdir);
-            if *subdir == "enemies" && !dir.exists() {
-                continue;
-            }
-            let entries = std::fs::read_dir(&dir)
-                .map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
-
-            for entry in entries {
-                let entry = entry.map_err(|e| format!("dir entry error: {e}"))?;
-                let path = entry.path();
-                if path.extension().and_then(|s| s.to_str()) != Some("rune") {
-                    continue;
-                }
-                let name = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .ok_or_else(|| format!("invalid filename: {}", path.display()))?
-                    .to_string();
-
-                let source = std::fs::read_to_string(&path)
-                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-
-                registry
-                    .register(name.clone(), &source)
-                    .map_err(|e| format!("compile error in {}: {e}", path.display()))?;
-            }
-        }
-        Ok(registry)
-    }
-
-    /// Snapshot the current modification times for all `.rune` files.
-    fn snapshot_times(script_dir: &Path) -> HashMap<PathBuf, SystemTime> {
-        let mut map = HashMap::new();
-        for subdir in &["behaviors", "abilities", "enemies"] {
-            let dir = script_dir.join(subdir);
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|s| s.to_str()) != Some("rune") {
-                    continue;
-                }
-                if let Ok(meta) = std::fs::metadata(&path) {
-                    if let Ok(modified) = meta.modified() {
-                        map.insert(path, modified);
-                    }
-                }
-            }
-        }
-        map
-    }
-
-    /// Register the [`ScriptWatcher`] resource and polling system.
-    pub fn setup(app: &mut App) {
-        let script_dir = PathBuf::from("core/runes");
-        let mut watcher = ScriptWatcher::new(script_dir.clone());
-        // Seed initial timestamps so we don't reload on first tick.
-        watcher.last_modified = snapshot_times(&script_dir);
-        app.insert_resource(watcher);
-        app.add_systems(Update, check_for_changes);
-    }
-
-    fn check_for_changes(
-        time: Res<Time>,
-        mut watcher: ResMut<ScriptWatcher>,
+    fn reload(
+        mut events: MessageReader<AssetEvent<Script>>,
+        mut folders: MessageReader<AssetEvent<LoadedFolder>>,
+        scripts: Res<Scripts>,
+        loaded: Res<Assets<LoadedFolder>>,
+        sources: Res<Assets<Script>>,
         mut registry: ResMut<ScriptRegistryRes>,
     ) {
-        watcher.check_timer.tick(time.delta());
-        if !watcher.check_timer.just_finished() {
+        let changed = events
+            .read()
+            .any(|e| matches!(e, AssetEvent::Modified { .. }));
+        let ready = folders
+            .read()
+            .any(|e| e.is_loaded_with_dependencies(&scripts.0));
+        if !changed && !ready {
             return;
         }
 
-        let current = snapshot_times(&watcher.script_dir);
-        let any_changed = current
-            .iter()
-            .any(|(path, mtime)| watcher.last_modified.get(path) != Some(mtime))
-            || current.len() != watcher.last_modified.len();
-
-        if any_changed {
-            match build_registry_from_files(&watcher.script_dir) {
-                Ok(new_registry) => {
-                    registry.0 = Arc::new(new_registry);
-                    info!("Rune scripts hot-reloaded");
-                }
-                Err(e) => {
-                    warn!("Failed to hot-reload scripts: {e}");
-                }
-            }
-            watcher.last_modified = current;
-        }
-    }
-}
-
-pub fn plugin(app: &mut App) {
-    #[cfg(feature = "dev")]
-    {
-        let script_dir = std::path::PathBuf::from("core/runes");
-        match hot_reload::build_registry_from_files(&script_dir) {
-            Ok(reg) => {
-                app.insert_resource(ScriptRegistryRes(Arc::new(reg)));
-            }
-            Err(e) => {
-                warn!("Failed to load scripts from filesystem, falling back to embedded: {e}");
-                app.insert_resource(ScriptRegistryRes(Arc::new(ScriptRegistry::build_builtin())));
+        let Some(folder) = loaded.get(&scripts.0) else {
+            return;
+        };
+        let mut next = ScriptRegistry::new();
+        for handle in &folder.handles {
+            let Some(name) = handle.path().and_then(|p| p.path().file_stem()) else {
+                continue;
+            };
+            let Some(script) = sources.get(handle.id().typed::<Script>()) else {
+                return;
+            };
+            if let Err(error) = next.register(name.to_string_lossy().into_owned(), &script.0) {
+                warn!("Keeping current scripts. {name:?}: {error}");
+                return;
             }
         }
-        hot_reload::setup(app);
-    }
-
-    #[cfg(not(feature = "dev"))]
-    {
-        app.insert_resource(ScriptRegistryRes(Arc::new(ScriptRegistry::build_builtin())));
+        registry.0 = Arc::new(next);
+        info!("Rune scripts reloaded");
     }
 }

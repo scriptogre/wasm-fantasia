@@ -4,7 +4,7 @@ use bevy::transform::TransformSystems;
 
 use crate::combat::{DamageDealt, Died, HitLanded};
 use crate::combat::{Enemy, Health, LiveEnemy};
-use crate::models::{GameMode, SceneCamera};
+use crate::models::{GameMode, InRun, SceneCamera};
 use crate::networking::CombatEvent;
 use crate::ui::colors::{AMBER, NEUTRAL100, VOID};
 
@@ -81,7 +81,7 @@ fn setup_glyph_cache(mut commands: Commands) {
             GlyphCache,
             Text::new("0123456789"),
             TextFont {
-                font_size: size,
+                font_size: (size).into(),
                 ..default()
             },
             TextColor(Color::NONE),
@@ -129,10 +129,11 @@ fn spawn_damage_number(commands: &mut Commands, world_pos: Vec3, damage: f32, is
     // Regular hits use the default font so the glyph cache prewarm applies
     let mut text_font = TextFont::from_font_size(if is_crit { 28.0 } else { 20.0 });
     if is_crit {
-        text_font.font = crate::ui::fonts::SEMIBOLD;
+        text_font.font = crate::ui::fonts::SEMIBOLD.into();
     }
 
     commands.spawn((
+        DespawnOnExit(InRun),
         DamageNumber {
             timer: 0.0,
             is_crit,
@@ -262,6 +263,7 @@ fn on_enemy_damaged(
 
     commands
         .spawn((
+            DespawnOnExit(InRun),
             EnemyHealthBar {
                 target: event.target,
                 visible_timer: VISIBILITY_DURATION,

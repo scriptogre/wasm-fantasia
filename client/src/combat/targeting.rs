@@ -76,6 +76,7 @@ fn update_target_indicator(
         tf.rotate_y(time.delta_secs() * 2.0);
     } else {
         commands.spawn((
+            DespawnOnExit(InRun),
             TargetIndicator,
             Mesh3d(meshes.add(Annulus::new(0.6, 0.72))),
             MeshMaterial3d(materials.add(StandardMaterial {

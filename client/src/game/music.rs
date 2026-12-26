@@ -7,34 +7,22 @@ use bevy_seedling::prelude::*;
 use std::time::Duration;
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(
-        OnExit(Screen::Gameplay),
-        stop_soundtrack
-            .before(GameplayCleanup)
-            .run_if(not(is_entering_game_over)),
-    )
-    .add_systems(OnEnter(Screen::Gameplay), start_soundtrack)
-    .add_systems(
-        Update,
-        trigger_mood_change
-            .run_if(in_state(Screen::Gameplay))
-            .run_if(on_timer(Duration::from_millis(200))),
-    )
-    .add_observer(change_mood);
+    app.add_systems(OnExit(InRun), stop_soundtrack)
+        .add_systems(OnEnter(Screen::Gameplay), start_soundtrack)
+        .add_systems(
+            Update,
+            trigger_mood_change
+                .run_if(in_state(Screen::Gameplay))
+                .run_if(on_timer(Duration::from_millis(200))),
+        )
+        .add_observer(change_mood);
 }
 
-fn start_soundtrack(
-    settings: Res<Settings>,
-    mut commands: Commands,
-    mut sources: ResMut<AudioSources>,
-) {
-    let mut rng = rand::rng();
-    let handle = sources.explore.pick(&mut rng);
-
+fn start_soundtrack(settings: Res<Settings>, mut commands: Commands, sources: Res<AudioSources>) {
     let e = commands
         .spawn((
             MusicPool,
-            SamplePlayer::new(handle.clone())
+            SamplePlayer::new(sources.music.clone())
                 .with_volume(settings.music())
                 .looping(),
             sample_effects![VolumeNode {
@@ -99,9 +87,8 @@ fn change_mood(
     music_pb: ResMut<MusicPlaybacks>,
     mut commands: Commands,
     mut state: ResMut<Session>,
-    mut sources: ResMut<AudioSources>,
+    sources: Res<AudioSources>,
 ) {
-    let mut rng = rand::rng();
     for (z, track) in music_pb.iter() {
         if z != &on.mood {
             commands.entity(*track).insert(FadeOut);
@@ -118,14 +105,9 @@ fn change_mood(
     debug!("did not find existing track, spawning new for mood");
     // Spawn a new music with the appropriate soundtrack based on new mood
     // Volume is set to start at zero and is then increased by the fade_in system.
-    let handle = match &on.mood {
-        Mood::Exploration => sources.explore.pick(&mut rng),
-        Mood::Combat => sources.combat.pick(&mut rng),
-    };
-
     commands.spawn((
         MusicPool,
-        SamplePlayer::new(handle.clone())
+        SamplePlayer::new(sources.music.clone())
             .with_volume(settings.music())
             .looping(),
         sample_effects![VolumeNode {

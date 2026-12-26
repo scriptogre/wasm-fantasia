@@ -99,7 +99,7 @@ fn resolve_attack(ctx: &ReducerContext, impact: Option<Impact>) {
             return;
         }
         player.last_attack_time = now;
-        let swing = combat::choose_swing(player.attack_animation);
+        let swing = combat::ComboStep::from_sequence(player.attack_sequence).swing();
         source.attack_range *= swing.reach;
         (swing.ability, swing.launch)
     };

@@ -13,13 +13,8 @@ pub use fade::*;
 pub const CONVERTER: PerceptualVolume = PerceptualVolume::new();
 
 pub fn plugin(app: &mut App) {
-    #[cfg(target_arch = "wasm32")]
-    app.add_plugins(SeedlingPlugin::new_web_audio());
-
-    #[cfg(not(target_arch = "wasm32"))]
-    app.add_plugins(SeedlingPlugin::default());
-
-    app.init_resource::<MusicPlaybacks>()
+    app.add_plugins(SeedlingPlugins)
+        .init_resource::<MusicPlaybacks>()
         .add_systems(Startup, setup)
         .add_observer(MusicPlaybacks::track_entity)
         .add_observer(MusicPlaybacks::clear_entity_on_finish)
@@ -44,7 +39,7 @@ impl FromIterator<(Mood, Entity)> for MusicPlaybacks {
 
 impl MusicPlaybacks {
     fn track_entity(
-        on: On<Add, (Mood, SamplePlayer)>,
+        on: On<Add<(Mood, SamplePlayer)>>,
         mut music_pb: ResMut<MusicPlaybacks>,
         moods: Query<&Mood>,
     ) {
@@ -56,7 +51,7 @@ impl MusicPlaybacks {
 
     /// When [`SamplePlayer`] finishes playing, it removes the entity, so we have to remove entity
     /// from the [`MusicPlaybacks`] resource as well
-    fn clear_entity_on_finish(on: On<Despawn, SamplePlayer>, mut music_pb: ResMut<MusicPlaybacks>) {
+    fn clear_entity_on_finish(on: On<Despawn<SamplePlayer>>, mut music_pb: ResMut<MusicPlaybacks>) {
         music_pb.retain(|z, e| {
             if e == &on.entity {
                 info!("removing entity for {z:?} zone");

@@ -1,14 +1,9 @@
 use super::*;
-use crate::asset_loading::Models;
 use crate::models::{ClearEnemies, SpawnEnemy};
 use crate::rendering::{
-    VatEnemyState, VatMeshLink, initialize_vat_enemy_resources, spawn_vat_mesh_child,
+    VatEnemyState, animate_enemies, attach_enemy_meshes, initialize_vat_enemy_resources,
 };
 use bevy_enhanced_input::prelude::Start;
-use bevy_open_vat::prelude::*;
-use bevy_open_vat::asset::RemapInfo;
-use game_client_models::combat::EnemyType;
-
 /// Squared XZ distance beyond which enemies are culled (fog_end + 5)².
 /// Enemies past the fog end are fully obscured, so hiding them is free.
 #[cfg(target_arch = "wasm32")]
@@ -19,16 +14,17 @@ const CULL_DISTANCE_SQ: f32 = 24025.0; // (150 + 5)²
 pub fn plugin(app: &mut App) {
     app.add_observer(spawn_enemy_in_front)
         .add_observer(clear_all_enemies)
-        .add_observer(on_enemy_added)
         .add_systems(
             Update,
             (
-                initialize_vat_enemy_resources
-                    .run_if(not(resource_exists::<VatEnemyState>).and(in_state(Screen::Gameplay))),
-                attach_vat_to_pending_enemies
-                    .run_if(resource_exists::<VatEnemyState>.and(in_state(Screen::Gameplay))),
+                initialize_vat_enemy_resources.run_if(
+                    not(resource_exists::<VatEnemyState>).and_then(in_state(Screen::Gameplay)),
+                ),
+                attach_enemy_meshes
+                    .run_if(resource_exists::<VatEnemyState>.and_then(in_state(Screen::Gameplay))),
                 animate_enemies
                     .in_set(PostPhysicsAppSystems::PlayAnimations)
+                    .run_if(resource_exists::<VatEnemyState>)
                     .run_if(in_state(Screen::Gameplay)),
             ),
         )
@@ -37,16 +33,6 @@ pub fn plugin(app: &mut App) {
             cull_enemies_beyond_fog.run_if(in_state(Screen::Gameplay)),
         );
 }
-
-/// Marker for enemies that spawned before VatEnemyState was ready.
-/// The `attach_vat_to_pending_enemies` system picks these up.
-#[derive(Component)]
-#[component(storage = "SparseSet")]
-struct PendingVatSetup;
-
-// =============================================================================
-// Spawn trigger (E key / server request)
-// =============================================================================
 
 /// Spawn a pack of enemies via server reducer.
 /// All game modes go through SpacetimeDB when connected.
@@ -89,95 +75,6 @@ fn clear_all_enemies(
     }
 
     warn!("No server connection — cannot clear enemies");
-}
-
-// =============================================================================
-// On<Add, Enemy> — attach VAT mesh as children
-// =============================================================================
-
-fn on_enemy_added(
-    on: On<Add, Enemy>,
-    vat_state: Option<Res<VatEnemyState>>,
-    models: Res<Models>,
-    remap_infos: Res<Assets<RemapInfo>>,
-    time: Res<Time>,
-    behaviors: Query<&EnemyBehavior>,
-    enemy_types: Query<&EnemyType>,
-    mut commands: Commands,
-) {
-    let entity = on.entity;
-
-    // Remove capsule mesh if present (reconciler may have added it)
-    commands
-        .entity(entity)
-        .remove::<Mesh3d>()
-        .remove::<MeshMaterial3d<StandardMaterial>>();
-
-    // No physics components — attack system uses manual distance checks,
-    // and server handles all movement/knockback. Avian3d was costing ~8ms
-    // for 5000 kinematic sensors.
-    commands
-        .entity(entity)
-        .insert(InheritedVisibility::default());
-
-    let clip_name = behaviors.get(entity).unwrap_or(&EnemyBehavior::Idle).clip_name();
-    let scale = enemy_types.get(entity).unwrap_or(&EnemyType::Basic).scale();
-
-    if let Some(vat_state) = vat_state {
-        spawn_vat_mesh_child(&mut commands, entity, &vat_state, &models, &remap_infos, time.elapsed_secs(), clip_name, scale);
-    } else {
-        // Assets not loaded yet — mark for later setup
-        commands.entity(entity).insert(PendingVatSetup);
-    }
-}
-
-/// Catch-up system: attaches VAT mesh to enemies that were added before
-/// VatEnemyState was ready.
-fn attach_vat_to_pending_enemies(
-    pending: Query<(Entity, Option<&EnemyBehavior>, Option<&EnemyType>), With<PendingVatSetup>>,
-    vat_state: Res<VatEnemyState>,
-    models: Res<Models>,
-    remap_infos: Res<Assets<RemapInfo>>,
-    time: Res<Time>,
-    mut commands: Commands,
-) {
-    for (entity, behavior, enemy_type) in &pending {
-        let clip_name = behavior.unwrap_or(&EnemyBehavior::Idle).clip_name();
-        let scale = enemy_type.unwrap_or(&EnemyType::Basic).scale();
-        commands.entity(entity).remove::<PendingVatSetup>();
-        spawn_vat_mesh_child(&mut commands, entity, &vat_state, &models, &remap_infos, time.elapsed_secs(), clip_name, scale);
-    }
-}
-
-// =============================================================================
-// Animation driver — maps EnemyBehavior to VAT clip names
-// =============================================================================
-
-fn animate_enemies(
-    enemies: Query<(&EnemyBehavior, &VatMeshLink)>,
-    mut controllers: Query<&mut VatAnimationController>,
-    remap_infos: Res<Assets<RemapInfo>>,
-    time: Res<Time>,
-) {
-    for (behavior, vat_link) in &enemies {
-        let clip_name = behavior.clip_name();
-
-        let now = time.elapsed_secs();
-        for &mesh_entity in &vat_link.0 {
-            if let Ok(mut controller) = controllers.get_mut(mesh_entity) {
-                let Some(remap_info) = remap_infos.get(&controller.remap_info) else {
-                    continue;
-                };
-                let Some(clip_id) = remap_info.clip_id(clip_name) else {
-                    continue;
-                };
-                if controller.current_clip != clip_id {
-                    controller.current_clip = clip_id;
-                    controller.start_time = now;
-                }
-            }
-        }
-    }
 }
 
 // =============================================================================

@@ -35,8 +35,8 @@ pub(super) fn plugin(app: &mut App) {
     load_internal_asset!(
         app,
         GRID_SHADER,
-        "../../assets/shaders/menu_grid.wgsl",
-        Shader::from_wgsl
+        "../../assets/shaders/menu_grid.wesl",
+        Shader::from_wesl
     );
     app.world_mut()
         .resource_mut::<Assets<GridMaterial>>()
@@ -114,6 +114,7 @@ pub fn sheet(title: impl Bundle, body: impl Bundle, _hint: &'static str) -> impl
             menu_background(),
             (
                 Node {
+                    width: Percent(100.0),
                     min_height: Px(68.0),
                     flex_shrink: 0.0,
                     padding: UiRect::axes(Vw(3.5), Px(12.0)),
@@ -325,18 +326,17 @@ pub fn label(opts: impl Into<Props>) -> impl Bundle {
 
 pub fn header(opts: impl Into<Props>, font_size: f32) -> impl Bundle {
     label(opts.into().font(TextFont {
-        font: fonts::LIGHT,
+        font: fonts::LIGHT.into(),
         weight: bevy::text::FontWeight::LIGHT,
-        font_size,
+        font_size: font_size.into(),
         ..default()
     }))
 }
 
-pub fn btn<B, M, I>(opts: impl Into<Props>, action: I) -> impl Bundle
+pub fn btn<M, I>(opts: impl Into<Props>, action: I) -> impl Bundle
 where
-    B: Bundle,
     M: Send + Sync + 'static,
-    I: IntoObserverSystem<Activate, B, M> + Send + Sync,
+    I: IntoObserverSystem<Activate, M> + Send + Sync,
 {
     let opts = opts.into();
     let idle = opts.palette_set.none.clone();

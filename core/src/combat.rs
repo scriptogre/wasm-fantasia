@@ -19,19 +19,51 @@ pub fn can_slam(fury: Fury) -> bool {
     fury.stacks >= SLAM_FURY && fury.remaining_micros > 800_000
 }
 
-/// What one swing does. Prediction and the server read the same values.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ComboStep {
+    Jab,
+    Cross,
+    Finisher,
+}
+
+impl ComboStep {
+    pub fn from_sequence(sequence: u32) -> Self {
+        match sequence % 3 {
+            0 if sequence > 0 => Self::Finisher,
+            2 => Self::Cross,
+            _ => Self::Jab,
+        }
+    }
+
+    pub fn swing(self) -> Swing {
+        match self {
+            Self::Jab | Self::Cross => Swing {
+                ability: "melee_attack",
+                reach: 1.0,
+                launch: 3.0,
+            },
+            Self::Finisher => Swing {
+                ability: "finisher",
+                reach: FINISHER_REACH,
+                launch: 5.5,
+            },
+        }
+    }
+}
+
 pub struct Swing {
     pub ability: &'static str,
     pub reach: f32,
     pub launch: f32,
 }
 
-pub fn choose_swing(attack_animation: u8) -> Swing {
-    if attack_animation == attack_anim::MELEE_HOOK {
-        Swing { ability: "finisher", reach: FINISHER_REACH, launch: 5.5 }
-    } else {
-        Swing { ability: "melee_attack", reach: 1.0, launch: 3.0 }
-    }
+#[test]
+fn every_third_swing_is_a_finisher() {
+    use ComboStep::*;
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5, 6].map(ComboStep::from_sequence),
+        [Jab, Jab, Cross, Finisher, Jab, Cross, Finisher]
+    );
 }
 
 pub mod defaults {

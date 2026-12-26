@@ -1,4 +1,4 @@
-web_toolchain := "nightly-2026-05-01"
+web_toolchain := "nightly-2026-10-05"
 
 # Run native dev build
 default: spacetimedb

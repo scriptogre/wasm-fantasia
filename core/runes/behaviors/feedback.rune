@@ -6,5 +6,8 @@ pub fn on_hit(source, target, hit) {
     sound("impact", target);
     screen_shake(intensity);
     hit_stop(if hit.is_crit { 0.08 } else { 0.04 });
+    if hit.is_crit {
+        vfx("crit_particles", target);
+    }
     hit
 }

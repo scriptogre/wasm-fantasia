@@ -1,4 +1,3 @@
-use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_hanabi::prelude::{
     self as hanabi, AccelModifier, ColorBlendMask, ColorBlendMode, ColorOverLifetimeModifier,
@@ -7,15 +6,12 @@ use bevy_hanabi::prelude::{
     SetPositionSphereModifier, SetVelocitySphereModifier, ShapeDimension, SizeOverLifetimeModifier,
     SpawnerSettings,
 };
-use bevy_open_vat::prelude::OpenVatExtension;
+use bevy_open_vat::material::VatStandardMaterial as VatMaterial;
 
 use crate::combat::{AttackIntent, HitLanded, MeshHeight, VFX_ARC_DEGREES, VFX_RANGE};
-use crate::models::Session;
-use crate::rendering::VatMeshLink;
+use crate::models::{InRun, Session};
 
 use crate::player::control::{Footstep, GroundPoundImpact, JumpLaunched, LandingImpact};
-
-type VatMaterial = ExtendedMaterial<StandardMaterial, OpenVatExtension>;
 
 pub fn plugin(app: &mut App) {
     app.add_observer(on_hit_flash)
@@ -46,14 +42,13 @@ pub fn plugin(app: &mut App) {
 #[derive(Component)]
 #[component(storage = "SparseSet")]
 struct HitFlash {
-    timer: f32,
-    duration: f32,
+    timer: Timer,
     shared_material: Handle<VatMaterial>,
 }
 
 fn on_hit_flash(
     on: On<HitLanded>,
-    vat_links: Query<&VatMeshLink>,
+    children: Query<&Children>,
     vat_meshes: Query<(&MeshMaterial3d<VatMaterial>, Option<&HitFlash>)>,
     vat_state: Option<Res<crate::rendering::VatEnemyState>>,
     mut commands: Commands,
@@ -68,12 +63,12 @@ fn on_hit_flash(
         return;
     };
 
-    let Ok(vat_link) = vat_links.get(event.target) else {
+    let Ok(meshes) = children.get(event.target) else {
         return;
     };
 
     // Apply flash to all LOD mesh children
-    for &mesh_entity in &vat_link.0 {
+    for mesh_entity in meshes.iter() {
         let Ok((mat_handle, existing_flash)) = vat_meshes.get(mesh_entity) else {
             continue;
         };
@@ -87,8 +82,7 @@ fn on_hit_flash(
         commands.entity(mesh_entity).try_insert((
             MeshMaterial3d(vat_state.flash_material.clone()),
             HitFlash {
-                timer: 0.0,
-                duration: event.feedback.flash_duration,
+                timer: Timer::from_seconds(event.feedback.flash_duration, TimerMode::Once),
                 shared_material: shared_handle,
             },
         ));
@@ -101,9 +95,7 @@ fn tick_hit_flash(
     mut commands: Commands,
 ) {
     for (entity, mut flash) in flashing.iter_mut() {
-        flash.timer += time.delta_secs();
-
-        if flash.timer >= flash.duration {
+        if flash.timer.tick(time.delta()).just_finished() {
             // Restore original material — don't remove the flash material asset,
             // it's shared across all enemies (pre-allocated in VatEnemyState).
             commands
@@ -229,7 +221,12 @@ fn on_phantom_fist(
     };
     let start_scale = Vec3::new(0.4, 1.0, 0.4);
     commands.spawn((
-        ArcSlash { timer: 0.0, duration, start_scale },
+        DespawnOnExit(InRun),
+        ArcSlash {
+            timer: 0.0,
+            duration,
+            start_scale,
+        },
         Mesh3d(mesh.clone()),
         MeshMaterial3d(material.clone()),
         Transform::from_translation(tf.translation + Vec3::Y * 0.3)
@@ -320,6 +317,7 @@ fn on_debug_hitbox(
     let pos = tf.translation + Vec3::Y * 0.1;
 
     commands.spawn((
+        DespawnOnExit(InRun),
         DebugHitbox {
             timer: 0.0,
             duration: 0.5,
@@ -482,7 +480,7 @@ pub fn make_jump_dust_cloud() -> EffectAsset {
         speed: writer.lit(12.0).uniform(writer.lit(22.0)).expr(),
     };
 
-    let texture_slot = writer.lit(0u32).expr();
+    let texture_slot = 0;
     let random_rotation = writer
         .lit(0.0)
         .uniform(writer.lit(std::f32::consts::TAU))
@@ -504,7 +502,7 @@ pub fn make_jump_dust_cloud() -> EffectAsset {
     size_grad.add_key(1.0, Vec3::splat(6.5));
 
     let mut module = writer.finish();
-    module.add_texture_slot("smoke");
+    module.add_texture_slot("smoke", hanabi::SlotDimension::D2);
 
     EffectAsset::new(256, SpawnerSettings::once(60.0.into()), module)
         .with_name("jump_dust_cloud")
@@ -744,6 +742,7 @@ fn on_jump_vfx(
 
     if let Some(effects) = effects {
         commands.spawn((
+            DespawnOnExit(InRun),
             ParticleEffect::new(effects.jump_dust_cloud.clone()),
             EffectMaterial {
                 images: vec![effects.smoke_texture.clone()],
@@ -772,6 +771,7 @@ fn on_jump_vfx(
             let scale = rand::Rng::random_range(&mut rng, 0.5..1.2);
 
             commands.spawn((
+                DespawnOnExit(InRun),
                 DebrisChunk {
                     timer: 0.0,
                     duration: 2.0,
@@ -801,6 +801,7 @@ fn on_landing_vfx(
     if let Some(effects) = effects {
         let scale = 0.8 + 1.2 * t;
         commands.spawn((
+            DespawnOnExit(InRun),
             ParticleEffect::new(effects.landing_impact.clone()),
             Transform::from_translation(pos).with_scale(Vec3::splat(scale)),
         ));
@@ -819,7 +820,12 @@ fn on_ground_pound_vfx(
     if let Some(rings) = rings {
         let start_scale = Vec3::new(0.1, 1.0, 0.1);
         commands.spawn((
-            ArcSlash { timer: 0.0, duration: 0.4, start_scale },
+            DespawnOnExit(InRun),
+            ArcSlash {
+                timer: 0.0,
+                duration: 0.4,
+                start_scale,
+            },
             Mesh3d(rings.slam.clone()),
             MeshMaterial3d(rings.hook.clone()),
             Transform::from_translation(pos + Vec3::Y * 0.4).with_scale(start_scale),
@@ -828,6 +834,7 @@ fn on_ground_pound_vfx(
 
     if let Some(effects) = effects {
         commands.spawn((
+            DespawnOnExit(InRun),
             ParticleEffect::new(effects.ground_pound.clone()),
             Transform::from_translation(pos),
         ));
@@ -849,6 +856,7 @@ fn on_footstep_dust(
     let scale = if event.is_sprinting { 1.8 } else { 0.8 };
 
     commands.spawn((
+        DespawnOnExit(InRun),
         ParticleEffect::new(effects.dust_burst.clone()),
         Transform::from_translation(pos).with_scale(Vec3::splat(scale)),
     ));
@@ -874,6 +882,7 @@ fn on_impact_vfx(
     let impact_pos = target_transform.translation + Vec3::Y * center_mass;
 
     commands.spawn((
+        DespawnOnExit(InRun),
         ParticleEffect::new(effects.hit_spark.clone()),
         Transform::from_translation(impact_pos),
     ));

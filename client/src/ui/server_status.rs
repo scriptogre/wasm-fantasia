@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use spacetimedb_sdk::{DbContext, Table};
 
-use crate::models::{Screen, is_multiplayer_mode};
+use crate::models::{InRun, Screen, is_multiplayer_mode};
 use crate::networking::generated::player_table::PlayerTableAccess;
 use crate::networking::{PingTracker, STALE_THRESHOLD_SECS, SpacetimeDbConnection};
 use crate::ui::colors::{ALERT, AMBER, INK};
@@ -37,7 +37,7 @@ pub fn plugin(app: &mut App) {
     .add_systems(
         Update,
         (tick_status, tick_players, tick_ping)
-            .run_if(in_state(Screen::Gameplay).and(is_multiplayer_mode)),
+            .run_if(in_state(Screen::Gameplay).and_then(is_multiplayer_mode)),
     );
 }
 
@@ -54,6 +54,7 @@ fn spawn_status_hud(mut commands: Commands) {
     };
 
     commands.spawn((
+        DespawnOnExit(InRun),
         Name::new("Server Status"),
         Node {
             position_type: PositionType::Absolute,

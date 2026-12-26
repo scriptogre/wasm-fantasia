@@ -30,7 +30,8 @@ pub fn plugin(app: &mut App) {
             Update,
             (
                 tick_dying,
-                sync_life_state.run_if(in_state(Screen::Gameplay).or(in_state(Screen::GameOver))),
+                sync_life_state
+                    .run_if(in_state(Screen::Gameplay).or_else(in_state(Screen::GameOver))),
             ),
         );
 }
