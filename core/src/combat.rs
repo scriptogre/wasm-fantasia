@@ -257,11 +257,8 @@ pub mod effect_types {
     pub const STACKING_DAMAGE: u8 = 0;
 }
 
-/// Fraction of the attack at which the hit lands.
-pub const HIT_FRACTION: f32 = 0.35;
-
 /// Per-action feedback configuration, computed by rules.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HitFeedback {
     pub heavy: bool,
     pub hit_stop_duration: f32,
@@ -274,7 +271,7 @@ pub struct HitFeedback {
 
 impl HitFeedback {
     /// Standard melee hit feedback values.
-    pub fn standard(heavy: bool) -> Self {
+    pub const fn standard(heavy: bool) -> Self {
         Self {
             heavy,
             hit_stop_duration: if heavy { 0.09 } else { 0.045 },
@@ -287,44 +284,87 @@ impl HitFeedback {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Targets {
-    Arc,
-    Nearby,
+/// Radius in meters. Arc angles are measured in degrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AttackArea {
+    Arc { radius: f32, angle: f32 },
+    Circle { radius: f32 },
 }
 
-impl Targets {
-    /// Both hosts supply living enemies in reach. Rune applies damage to the selected group.
-    pub fn select(self, source: &mut crate::runtime::Combatant, enemies: &mut Vec<crate::runtime::Combatant>) {
-        use glam::Vec2;
-        let origin = Vec2::new(source.pos_x, source.pos_z);
-        let forward = Vec2::new(source.dir_x, source.dir_z).normalize_or_zero();
+impl AttackArea {
+    pub fn get_radius(self) -> f32 {
         match self {
-            Self::Nearby => source.attack_arc = 360.0,
-            Self::Arc => {
-                let edge = (source.attack_arc.to_radians() / 2.0).cos();
-                enemies.retain(|t| {
-                    cone_hit_check(origin, forward, Vec2::new(t.pos_x, t.pos_z), source.attack_range, edge)
-                });
-            }
+            Self::Arc { radius, .. } | Self::Circle { radius } => radius,
         }
+    }
+
+    pub fn get_angle(self) -> f32 {
+        match self {
+            Self::Arc { angle, .. } => angle,
+            Self::Circle { .. } => 360.0,
+        }
+    }
+
+    /// The fighter's range and arc stats scale the weapon's base dimensions.
+    pub fn scale_by_stats(self, range: f32, arc: f32) -> Self {
+        let radius = self.get_radius() * (range / defaults::ATTACK_RANGE);
+        match self {
+            Self::Arc { angle, .. } => Self::Arc {
+                radius,
+                angle: angle * (arc / defaults::ATTACK_ARC),
+            },
+            Self::Circle { .. } => Self::Circle { radius },
+        }
+    }
+
+    pub fn apply_to(self, source: &mut crate::runtime::Combatant) {
+        let area = self.scale_by_stats(source.attack_range, source.attack_arc);
+        source.attack_range = area.get_radius();
+        source.attack_arc = area.get_angle();
     }
 }
 
+/// What to apply to each target in the attack area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub ability: &'static str,
+    pub knockback: Knockback,
+    pub feedback: HitFeedback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Knockback {
+    pub direction: KnockbackDirection,
+    pub lift_speed: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
+pub enum KnockbackDirection {
     Outward,
     Forward,
 }
 
-impl Direction {
-    pub fn knockback(self, offset: glam::Vec2, forward: glam::Vec2, strength: f32, lift: f32) -> glam::Vec3 {
-        let direction = match self {
-            Self::Outward => offset.normalize_or(forward),
-            Self::Forward => forward,
+impl Knockback {
+    pub fn apply(self, offset: glam::Vec2, forward: glam::Vec2, strength: f32) -> glam::Vec3 {
+        let direction = match self.direction {
+            KnockbackDirection::Outward => offset.normalize_or(forward),
+            KnockbackDirection::Forward => forward,
         };
         let push = direction * strength;
-        glam::Vec3::new(push.x, lift, push.y)
+        glam::Vec3::new(push.x, self.lift_speed, push.y)
+    }
+}
+
+impl Hit {
+    pub fn ground_pound(lift_speed: f32) -> Self {
+        Self {
+            ability: "ground_pound",
+            knockback: Knockback {
+                direction: KnockbackDirection::Outward,
+                lift_speed,
+            },
+            feedback: HitFeedback::standard(true),
+        }
     }
 }
 
@@ -364,6 +404,26 @@ pub fn can_attack(last_attack_micros: i64, now_micros: i64, attack_speed: f32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scale_weapon_dimensions_with_fighter_bonuses() {
+        let arc = AttackArea::Arc {
+            radius: 3.0,
+            angle: 90.0,
+        };
+        assert_eq!(
+            arc.scale_by_stats(6.0, 240.0),
+            AttackArea::Arc {
+                radius: 4.5,
+                angle: 120.0
+            }
+        );
+        let circle = AttackArea::Circle { radius: 5.0 };
+        assert_eq!(
+            circle.scale_by_stats(6.0, 240.0),
+            AttackArea::Circle { radius: 7.5 }
+        );
+    }
 
     #[test]
     fn stop_after_three_waves() {

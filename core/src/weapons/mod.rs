@@ -1,28 +1,44 @@
-use crate::combat::{Direction, Targets};
+use crate::combat::{AttackArea, Hit};
+use std::time::Duration;
 
 mod fists;
 
-pub use fists::get_attack;
+pub use fists::{COMBO, get_attack};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attack {
-    pub ability: &'static str,
-    pub targets: Targets,
-    pub direction: Direction,
-    pub animation: AttackAnimation,
-    pub trail: Trail,
-    pub duration: f32,
-    /// Fraction of the animation clip where contact occurs.
-    pub clip_contact: f32,
-    pub reach: f32,
-    pub launch: f32,
-    pub heavy: bool,
+    pub name: &'static str,
+    pub area: AttackArea,
+    pub timing: AttackTiming,
+    pub presentation: AttackPresentation,
+    pub hit: Hit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttackTiming {
+    pub windup: Duration,
+    pub recovery: Duration,
+}
+
+impl AttackTiming {
+    pub fn get_duration(self) -> Duration {
+        self.windup + self.recovery
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Trail {
-    Arc { tilt: f32 },
-    Ring,
+pub struct AttackPresentation {
+    pub animation: AttackAnimation,
+    /// Contact point in the source animation, from 0 to 1.
+    pub clip_contact: f32,
+    pub visual: AttackVisual,
+    pub visual_duration: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AttackVisual {
+    Crescent { tilt: f32 },
+    ShockwaveRing,
 }
 
 /// Multiplayer clip IDs. Zero means no attack.
@@ -39,3 +55,14 @@ pub enum AttackAnimation {
 // TODO: Launched enemies hurt both bodies on collision. Domino passes the launch on.
 // TODO: Rebound sends the first enemy back to the attacker.
 // TODO: Try all eight combos: (Fists or Spear) + (Pull or Dash) + (Domino or Rebound).
+
+#[test]
+fn extend_windup_without_shortening_recovery() {
+    let mut timing = AttackTiming {
+        windup: Duration::from_millis(100),
+        recovery: Duration::from_millis(200),
+    };
+    timing.windup += Duration::from_millis(150);
+    assert_eq!(timing.get_duration(), Duration::from_millis(450));
+    assert_eq!(timing.recovery, Duration::from_millis(200));
+}

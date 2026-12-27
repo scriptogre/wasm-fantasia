@@ -1,4 +1,4 @@
-use game_core::combat::{self, Direction, Targets, defaults, effect_types, ground_pound, landing_aoe};
+use game_core::combat::{self, Hit, defaults, effect_types, ground_pound, landing_aoe};
 use game_core::fury::{self, Fury};
 use game_core::runtime::Combatant;
 use glam::{Vec2, Vec3};
@@ -86,25 +86,26 @@ fn resolve_attack(ctx: &ReducerContext, impact: Option<Impact>) {
         cooldown_ready: true,
         ..Default::default()
     };
-    let (ability, launch, group, direction) = if let Some(impact) = impact {
+    let strike = if let Some(impact) = impact {
         source.pos_x = impact.center.x;
         source.pos_y = impact.center.y;
         source.pos_z = impact.center.z;
         source.attack_range = impact.radius;
         source.attack_damage *= impact.damage_scale;
-        ("ground_pound", impact.launch, Targets::Nearby, Direction::Outward)
+        source.attack_arc = 360.0;
+        Hit::ground_pound(impact.launch)
     } else {
         if !combat::can_attack(player.last_attack_time, now, speed) {
             return;
         }
         player.last_attack_time = now;
         let swing = game_core::weapons::get_attack(player.attack_sequence);
-        source.attack_range *= swing.reach;
-        (swing.ability, swing.launch, swing.targets, swing.direction)
+        swing.area.apply_to(&mut source);
+        swing.hit
     };
 
     let origin = Vec2::new(source.pos_x, source.pos_z);
-    let mut targets = ctx
+    let targets = ctx
         .db
         .enemy()
         .world_id()
@@ -127,9 +128,8 @@ fn resolve_attack(ctx: &ReducerContext, impact: Option<Impact>) {
         })
         .collect();
 
-    group.select(&mut source, &mut targets);
     let roll = game_core::rng::roll_attack(player.attack_sequence);
-    let result = scripting::run_ability(ability, source, targets, roll);
+    let result = scripting::run_ability(strike.ability, source, targets, roll);
     if let Some(next) = result.fury {
         save_fury(ctx, &player, next, now);
         player.attack_speed = attack_speed(next.stacks);
@@ -165,8 +165,8 @@ fn resolve_attack(ctx: &ReducerContext, impact: Option<Impact>) {
         enemy.last_attack_time = now;
         if hit.knockback > 0.0 {
             let offset = Vec2::new(enemy.x, enemy.z) - origin;
-            let impulse = direction.knockback(offset, forward, hit.knockback, launch)
-                * defaults::ENEMY_MASS;
+            let impulse =
+                strike.knockback.apply(offset, forward, hit.knockback) * defaults::ENEMY_MASS;
             ctx.db.knockback_impulse().insert(KnockbackImpulse {
                 id: 0,
                 enemy_id: id,

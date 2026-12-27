@@ -1,83 +1,98 @@
-use super::{Attack, AttackAnimation, Direction, Targets, Trail};
+use super::{Attack, AttackAnimation, AttackPresentation, AttackTiming, AttackVisual};
+use crate::combat::{AttackArea, Hit, HitFeedback, Knockback, KnockbackDirection};
+use std::time::Duration;
+
+pub const COMBO: [Attack; 3] = [JAB, CROSS, FINISHER];
+
+pub fn get_attack(sequence: u32) -> Attack {
+    COMBO[sequence.saturating_sub(1) as usize % COMBO.len()]
+}
 
 const JAB: Attack = Attack {
-    ability: "melee_attack",
-    targets: Targets::Arc,
-    direction: Direction::Outward,
-    animation: AttackAnimation::PunchJab,
-    trail: Trail::Arc { tilt: 0.12 },
-    duration: 0.38,
-    clip_contact: 0.55,
-    reach: 1.0,
-    launch: 3.0,
-    heavy: false,
+    name: "Jab",
+    area: AttackArea::Arc {
+        radius: 4.0,
+        angle: 180.0,
+    },
+    timing: AttackTiming {
+        windup: Duration::from_millis(133),
+        recovery: Duration::from_millis(247),
+    },
+    presentation: AttackPresentation {
+        animation: AttackAnimation::PunchJab,
+        clip_contact: 0.55,
+        visual: AttackVisual::Crescent { tilt: 0.12 },
+        visual_duration: Duration::from_millis(140),
+    },
+    hit: Hit {
+        ability: "melee_attack",
+        knockback: Knockback {
+            direction: KnockbackDirection::Outward,
+            lift_speed: 3.0,
+        },
+        feedback: HitFeedback::standard(false),
+    },
 };
 
 const CROSS: Attack = Attack {
-    animation: AttackAnimation::PunchCross,
-    trail: Trail::Arc { tilt: -0.12 },
+    name: "Cross",
+    presentation: AttackPresentation {
+        animation: AttackAnimation::PunchCross,
+        visual: AttackVisual::Crescent { tilt: -0.12 },
+        ..JAB.presentation
+    },
     ..JAB
 };
 
 // TODO: Connect the finisher's radial launch to enemy collisions.
 const FINISHER: Attack = Attack {
-    ability: "finisher",
-    targets: Targets::Nearby,
-    direction: Direction::Outward,
-    animation: AttackAnimation::MeleeHook,
-    trail: Trail::Ring,
-    duration: 0.50,
-    clip_contact: 0.50,
-    reach: 1.15,
-    launch: 5.5,
-    heavy: true,
+    name: "Finisher",
+    area: AttackArea::Circle { radius: 4.6 },
+    timing: AttackTiming {
+        windup: Duration::from_millis(175),
+        recovery: Duration::from_millis(325),
+    },
+    presentation: AttackPresentation {
+        animation: AttackAnimation::MeleeHook,
+        clip_contact: 0.50,
+        visual: AttackVisual::ShockwaveRing,
+        visual_duration: Duration::from_millis(220),
+    },
+    hit: Hit {
+        ability: "finisher",
+        knockback: Knockback {
+            direction: KnockbackDirection::Outward,
+            lift_speed: 5.5,
+        },
+        feedback: HitFeedback::standard(true),
+    },
 };
-
-pub fn get_attack(sequence: u32) -> Attack {
-    const COMBO: [Attack; 3] = [JAB, CROSS, FINISHER];
-    // Sequence zero previews the first attack.
-    COMBO[sequence.saturating_sub(1) as usize % COMBO.len()]
-}
 
 #[test]
 fn repeat_combo_after_finisher() {
     use AttackAnimation::*;
     assert_eq!(
-        [0, 1, 2, 3, 4].map(|n| get_attack(n).animation),
+        [0, 1, 2, 3, 4].map(|n| get_attack(n).presentation.animation),
         [PunchJab, PunchJab, PunchCross, MeleeHook, PunchJab]
     );
 }
 
 #[test]
 fn push_the_same_group_forward_or_outward() {
-    use crate::runtime::Combatant;
-    use glam::Vec2;
-    let mut source = Combatant {
+    use glam::{Vec2, Vec3Swizzles};
+    let mut attack = FINISHER;
+    let push = |attack: Attack| attack.hit.knockback.apply(Vec2::X, Vec2::NEG_Y, 6.0);
+    assert_eq!(push(attack).xz(), Vec2::X * 6.0);
+    attack.hit.knockback.direction = KnockbackDirection::Forward;
+    assert_eq!(push(attack).xz(), Vec2::NEG_Y * 6.0);
+    let mut source = crate::runtime::Combatant {
         attack_range: 4.0,
         attack_arc: 180.0,
         dir_z: -1.0,
         ..Default::default()
     };
-    let mut enemies = vec![
-        Combatant {
-            pos_x: 1.0,
-            ..Default::default()
-        },
-        Combatant {
-            pos_z: 2.0,
-            ..Default::default()
-        },
-    ];
-    let finisher = get_attack(3);
-    let mix = Attack {
-        direction: Direction::Forward,
-        ..finisher
-    };
-    for attack in [finisher, mix] {
-        attack.targets.select(&mut source, &mut enemies);
-        assert_eq!(enemies.len(), 2);
-    }
-    let push = |attack: Attack| attack.direction.knockback(Vec2::X, Vec2::NEG_Y, 6.0, 0.0);
-    assert_eq!(push(finisher), glam::Vec3::X * 6.0);
-    assert_eq!(push(mix), glam::Vec3::NEG_Z * 6.0);
+    JAB.area.apply_to(&mut source);
+    assert!(!source.can_reach(0.0, 0.0, 2.0));
+    attack.area.apply_to(&mut source);
+    assert!(source.can_reach(0.0, 0.0, 2.0));
 }
