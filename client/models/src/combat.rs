@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use game_core::weapons::{self, Attack};
+use game_core::{combat::Attack, weapons};
 
 pub fn plugin(app: &mut App) {
     app.register_type::<Health>()

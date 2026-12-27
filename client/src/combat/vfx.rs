@@ -7,7 +7,7 @@ use bevy_hanabi::prelude::{
     SpawnerSettings,
 };
 use bevy_open_vat::material::VatStandardMaterial as VatMaterial;
-use game_core::weapons::AttackVisual;
+use game_core::combat::AttackVisual;
 
 use crate::combat::{AttackIntent, HitLanded, MeshHeight, VFX_ARC_DEGREES, VFX_RANGE};
 use crate::models::{InRun, Session};

@@ -1,5 +1,7 @@
-use super::{Attack, AttackAnimation, AttackPresentation, AttackTiming, AttackVisual};
-use crate::combat::{AttackArea, Hit, HitFeedback, Knockback, KnockbackDirection};
+use crate::combat::{
+    Attack, AttackAnimation, AttackArea, AttackPresentation, AttackTiming, AttackVisual, Hit,
+    HitFeedback, Knockback, KnockbackDirection,
+};
 use std::time::Duration;
 
 pub const COMBO: [Attack; 3] = [JAB, CROSS, FINISHER];

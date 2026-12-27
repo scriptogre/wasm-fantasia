@@ -1,15 +1,14 @@
 use crate::*;
 
-mod attack;
 mod damage;
 pub(crate) mod enemy;
 mod feedback;
 mod floaters;
+mod player;
 mod sound;
 pub(crate) mod targeting;
 mod vfx;
 
-pub use attack::{VFX_ARC_DEGREES, VFX_RANGE};
 // Re-export combat types from the models crate
 pub use crate::models::combat::{
     AttackIntent, AttackState, Combatant, DamageDealt, Died, Dying, Enemy, EnemyBehavior,
@@ -18,10 +17,11 @@ pub use crate::models::combat::{
 };
 pub use feedback::*;
 pub use floaters::*;
+pub use player::{VFX_ARC_DEGREES, VFX_RANGE};
 
 pub fn plugin(app: &mut App) {
     app.add_plugins((
-        attack::plugin,
+        player::plugin,
         damage::plugin,
         enemy::plugin,
         feedback::plugin,

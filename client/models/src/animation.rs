@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use game_core::weapons::AttackAnimation;
+use game_core::combat::AttackAnimation;
 
 /// GLTF animation clips the game uses. Single source of truth for both local and remote players.
 /// Unused clips are skipped during loading to save memory (especially on WASM).
