@@ -2,7 +2,7 @@ use bevy::{input::InputSystems, prelude::*, window::PrimaryWindow};
 use bevy_enhanced_input::prelude::*;
 
 use crate::models::combat::Stats;
-use crate::models::{Attack, Jump, Navigate, Player, PlayerCtx, SceneCamera, Screen};
+use crate::models::{Attack, Jump, Navigate, Player, PlayerCtx, SceneCamera, Screen, SwitchWeapon};
 use crate::ui::{Modal, NewModal, colors, fonts, size};
 
 #[derive(Resource, Default)]
@@ -17,6 +17,7 @@ struct TouchUi;
 enum TouchButton {
     Move,
     Attack,
+    Swap,
     Jump,
     Pause,
 }
@@ -157,6 +158,19 @@ fn spawn_controls(mut commands: Commands) {
                 children![(JumpCaption, caption("Jump"))],
             ),
             (
+                TouchButton::Swap,
+                Node {
+                    right: px(edge + 56.0),
+                    top: px(edge),
+                    width: px(76.0),
+                    ..circle(44.0)
+                },
+                BackgroundColor(IDLE),
+                BorderColor::all(rim),
+                Pickable::IGNORE,
+                children![caption("Swap")],
+            ),
+            (
                 TouchButton::Pause,
                 Node {
                     right: px(edge),
@@ -222,6 +236,7 @@ fn touch_input(
         Has<Action<Navigate>>,
         Has<Action<Attack>>,
         Has<Action<Jump>>,
+        Has<Action<SwitchWeapon>>,
     )>,
     mut camera: Query<&mut Transform, With<SceneCamera>>,
     mut commands: Commands,
@@ -266,6 +281,7 @@ fn touch_input(
     let mut attack = false;
     let mut jump = false;
     let mut pause = false;
+    let mut swap = false;
     let mut look = Vec2::ZERO;
     if active {
         let quick_taps = touches
@@ -298,17 +314,20 @@ fn touch_input(
                     }
                 }
                 TouchButton::Jump => jump = true,
+                TouchButton::Swap => swap |= touches.just_pressed(touch.id()),
                 TouchButton::Pause => pause |= touches.just_pressed(touch.id()),
             }
         }
     }
-    for (mut mock, navigate, hit, leap) in &mut actions {
+    for (mut mock, navigate, hit, leap, switch) in &mut actions {
         let (value, fired): (ActionValue, bool) = if navigate {
             (movement.into(), movement.length_squared() > 0.01)
         } else if hit {
             (attack.into(), attack)
         } else if leap {
             (jump.into(), jump)
+        } else if switch {
+            (swap.into(), swap)
         } else {
             continue;
         };
@@ -334,6 +353,7 @@ fn touch_input(
             TouchButton::Attack => attack,
             TouchButton::Jump => jump,
             TouchButton::Pause => pause,
+            TouchButton::Swap => swap,
         };
         color.0 = if pressed { PRESSED } else { IDLE };
     }

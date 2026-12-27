@@ -291,6 +291,7 @@ impl HitFeedback {
 pub enum Targets {
     Arc,
     Nearby,
+    OneAhead,
 }
 
 impl Targets {
@@ -300,6 +301,20 @@ impl Targets {
         let origin = Vec2::new(source.pos_x, source.pos_z);
         let forward = Vec2::new(source.dir_x, source.dir_z).normalize_or_zero();
         match self {
+            Self::OneAhead => {
+                let first = enemies.iter().enumerate().filter_map(|(i, enemy)| {
+                    let delta = Vec2::new(enemy.pos_x, enemy.pos_z) - origin;
+                    let depth = forward.dot(delta);
+                    (depth >= 0.0 && forward.perp_dot(delta).abs() <= 0.85)
+                        .then_some((i, depth))
+                }).min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((i, _)) = first {
+                    enemies.swap(0, i);
+                    enemies.truncate(1);
+                } else {
+                    enemies.clear();
+                }
+            }
             Self::Nearby => source.attack_arc = 360.0,
             Self::Arc => {
                 let edge = (source.attack_arc.to_radians() / 2.0).cos();

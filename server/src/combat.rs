@@ -1,6 +1,7 @@
 use game_core::combat::{self, Direction, Targets, defaults, effect_types, ground_pound, landing_aoe};
 use game_core::fury::{self, Fury};
 use game_core::runtime::Combatant;
+use game_core::weapons::Weapon;
 use glam::{Vec2, Vec3};
 use spacetimedb::{ReducerContext, Table};
 
@@ -8,20 +9,22 @@ use crate::schema::*;
 use crate::scripting;
 
 #[spacetimedb::reducer]
-pub fn attack_hit(ctx: &ReducerContext) {
-    resolve_attack(ctx, None);
+pub fn attack_hit(ctx: &ReducerContext, weapon: u8) {
+    if let Some(weapon) = Weapon::from_id(weapon) {
+        resolve_attack(ctx, Strike::Weapon(weapon));
+    }
 }
 
 #[spacetimedb::reducer]
 pub fn ground_pound_hit(ctx: &ReducerContext, x: f32, y: f32, z: f32) {
     resolve_attack(
         ctx,
-        Some(Impact {
+        Strike::Landing {
             center: Vec3::new(x, y, z),
             radius: ground_pound::RADIUS,
             launch: ground_pound::LAUNCH,
             damage_scale: 1.0,
-        }),
+        },
     );
 }
 
@@ -31,28 +34,26 @@ pub fn landing_aoe_hit(ctx: &ReducerContext, velocity_y: f32, x: f32, y: f32, z:
         let (radius, _, launch) = landing_aoe::scaled_params(velocity_y);
         resolve_attack(
             ctx,
-            Some(Impact {
+            Strike::Landing {
                 center: Vec3::new(x, y, z),
                 radius,
                 launch,
                 damage_scale: landing_aoe::DAMAGE_MULTIPLIER / 4.0,
-            }),
+            },
         );
     }
 }
 
-struct Impact {
-    center: Vec3,
-    radius: f32,
-    launch: f32,
-    damage_scale: f32,
+enum Strike {
+    Weapon(Weapon),
+    Landing { center: Vec3, radius: f32, launch: f32, damage_scale: f32 },
 }
 
 fn attack_speed(stacks: i64) -> f32 {
     defaults::ATTACK_SPEED + fury::bonus_percent(stacks) as f32 / 100.0
 }
 
-fn resolve_attack(ctx: &ReducerContext, impact: Option<Impact>) {
+fn resolve_attack(ctx: &ReducerContext, strike: Strike) {
     let Some(mut player) = ctx.db.player().identity().find(ctx.sender()) else {
         return;
     };
@@ -86,21 +87,24 @@ fn resolve_attack(ctx: &ReducerContext, impact: Option<Impact>) {
         cooldown_ready: true,
         ..Default::default()
     };
-    let (ability, launch, group, direction) = if let Some(impact) = impact {
-        source.pos_x = impact.center.x;
-        source.pos_y = impact.center.y;
-        source.pos_z = impact.center.z;
-        source.attack_range = impact.radius;
-        source.attack_damage *= impact.damage_scale;
-        ("ground_pound", impact.launch, Targets::Nearby, Direction::Outward)
-    } else {
-        if !combat::can_attack(player.last_attack_time, now, speed) {
-            return;
+    let (ability, launch, group, direction) = match strike {
+        Strike::Landing { center, radius, launch, damage_scale } => {
+            source.pos_x = center.x;
+            source.pos_y = center.y;
+            source.pos_z = center.z;
+            source.attack_range = radius;
+            source.attack_damage *= damage_scale;
+            ("ground_pound", launch, Targets::Nearby, Direction::Outward)
         }
-        player.last_attack_time = now;
-        let swing = game_core::weapons::get_attack(player.attack_sequence);
-        source.attack_range *= swing.reach;
-        (swing.ability, swing.launch, swing.targets, swing.direction)
+        Strike::Weapon(weapon) => {
+            if !combat::can_attack(player.last_attack_time, now, speed) {
+                return;
+            }
+            player.last_attack_time = now;
+            let swing = weapon.get_attack(player.attack_sequence);
+            source.attack_range *= swing.reach;
+            (swing.ability, swing.launch, swing.targets, swing.direction)
+        }
     };
 
     let origin = Vec2::new(source.pos_x, source.pos_z);

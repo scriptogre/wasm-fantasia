@@ -176,13 +176,14 @@ fn tick_combo(
     mut combo: Single<(&mut Text, &mut TextColor), (With<Combo>, Without<Objective>)>,
     mut fill: Single<&mut Node, With<FuryFill>>,
     touch: Res<TouchControls>,
-    mut previous: Local<Option<(u32, i64, bool, bool, bool)>>,
+    mut previous: Local<Option<(u32, i64, bool, bool, bool, game_core::weapons::Weapon)>>,
 ) {
     let kills = entities.local_kills;
     let stacks = player.0.fury.stacks;
     let ready = *mode == GameMode::Singleplayer && kills == 0 && player.1.attack_count == 0;
     let slam = can_slam(player.0.fury);
-    let current = Some((kills, stacks, ready, slam, touch.enabled));
+    let weapon = player.1.weapon;
+    let current = Some((kills, stacks, ready, slam, touch.enabled, weapon));
     if *previous == current && !objective.is_added() {
         return;
     }
@@ -190,9 +191,9 @@ fn tick_combo(
     fill.width = Val::Percent((100.0 * stacks as f32 / SLAM_FURY as f32).min(100.0));
     objective.0 = if *mode == GameMode::Singleplayer {
         let wave = next_wave(kills).map_or(3, |(wave, _)| wave);
-        format!("Wave {wave} / 3     {kills} / {KILL_GOAL} kills")
+        format!("{weapon:?}   Wave {wave}/3   {kills}/{KILL_GOAL} kills")
     } else {
-        format!("{kills} kills")
+        format!("{weapon:?}   {kills} kills")
     };
     combo.1.0 = if slam { AMBER } else { INK };
     combo.0.0 = if ready {

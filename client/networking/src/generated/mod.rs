@@ -66,7 +66,9 @@ pub use world_pause_type::WorldPause;
 /// to indicate which reducer caused the event.
 
 pub enum Reducer {
-    AttackHit,
+    AttackHit {
+        weapon: u8,
+    },
     ClearEnemies,
     GroundPoundHit {
         x: f32,
@@ -113,7 +115,7 @@ impl __sdk::InModule for Reducer {
 impl __sdk::Reducer for Reducer {
     fn reducer_name(&self) -> &'static str {
         match self {
-            Reducer::AttackHit => "attack_hit",
+            Reducer::AttackHit { .. } => "attack_hit",
             Reducer::ClearEnemies => "clear_enemies",
             Reducer::GroundPoundHit { .. } => "ground_pound_hit",
             Reducer::JoinGame { .. } => "join_game",
@@ -131,7 +133,11 @@ impl __sdk::Reducer for Reducer {
     #[allow(clippy::clone_on_copy)]
     fn args_bsatn(&self) -> Result<Vec<u8>, __sats::bsatn::EncodeError> {
         match self {
-            Reducer::AttackHit => __sats::bsatn::to_vec(&attack_hit_reducer::AttackHitArgs {}),
+            Reducer::AttackHit { weapon } => {
+                __sats::bsatn::to_vec(&attack_hit_reducer::AttackHitArgs {
+                    weapon: weapon.clone(),
+                })
+            }
             Reducer::ClearEnemies => {
                 __sats::bsatn::to_vec(&clear_enemies_reducer::ClearEnemiesArgs {})
             }

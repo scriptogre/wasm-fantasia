@@ -8,6 +8,7 @@ use bevy_hanabi::prelude::{
 };
 use bevy_open_vat::material::VatStandardMaterial as VatMaterial;
 use game_core::weapons::Trail;
+use crate::combat::AttackState;
 
 use crate::combat::{AttackIntent, HitLanded, MeshHeight, VFX_ARC_DEGREES, VFX_RANGE};
 use crate::models::{InRun, Session};
@@ -17,6 +18,8 @@ use crate::player::control::{Footstep, GroundPoundImpact, JumpLaunched, LandingI
 pub fn plugin(app: &mut App) {
     app.add_observer(on_hit_flash)
         .add_observer(on_phantom_fist)
+        .add_observer(spawn_thrust)
+        .add_systems(Update, animate_thrust.run_if(in_state(crate::models::Screen::Gameplay)))
         .add_observer(on_debug_hitbox)
         .add_systems(
             Startup,
@@ -205,6 +208,62 @@ fn create_arc_mesh(radius: f32, arc_angle: f32, height: f32, segments: u32) -> M
         .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
 
+#[derive(Component)]
+struct Thrust;
+
+fn spawn_thrust(
+    on: On<Add<AttackState>>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let gold = materials.add(StandardMaterial {
+        base_color: crate::ui::colors::AMBER,
+        emissive: LinearRgba::new(4.0, 1.6, 0.1, 1.0),
+        ..default()
+    });
+    commands.spawn((
+        Thrust,
+        ChildOf(on.entity),
+        Transform::from_xyz(0.28, 0.24, 0.0),
+        Visibility::Hidden,
+        children![
+            (
+                Mesh3d(meshes.add(Cuboid::new(0.06, 0.06, 2.8))),
+                MeshMaterial3d(gold.clone()),
+                Transform::from_xyz(0.0, 0.0, -0.65),
+            ),
+            (
+                Mesh3d(meshes.add(Cone::new(0.15, 0.65))),
+                MeshMaterial3d(gold),
+                Transform::from_xyz(0.0, 0.0, -2.35)
+                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            ),
+        ],
+    ));
+}
+
+fn animate_thrust(
+    attacks: Query<&AttackState>,
+    mut thrusts: Query<(&ChildOf, &mut Visibility, &mut Transform), With<Thrust>>,
+) {
+    for (parent, mut visible, mut tf) in &mut thrusts {
+        let Ok(state) = attacks.get(parent.parent()) else { continue };
+        let swing = state.get_attack();
+        let active = state.is_attacking();
+        let weapon = if active { state.attacking_with } else { state.weapon };
+        if weapon.get_attack(state.attack_count).trail != Trail::Thrust {
+            *visible = Visibility::Hidden;
+            continue;
+        }
+        *visible = Visibility::Inherited;
+        let t = state.progress();
+        let hit = game_core::combat::HIT_FRACTION;
+        let extension = if t < hit { t / hit } else { (1.0 - t) / (1.0 - hit) };
+        tf.scale.z = 1.0 + extension.powi(2) * (VFX_RANGE * swing.reach / 2.675 - 1.0);
+    }
+}
+
 fn on_phantom_fist(
     on: On<AttackIntent>,
     transforms: Query<(&Transform, &crate::combat::AttackState)>,
@@ -218,6 +277,7 @@ fn on_phantom_fist(
     let Ok((tf, attack)) = transforms.get(on.attacker) else { return };
     let swing = attack.get_attack();
     let (mesh, material, tilt, duration) = match swing.trail {
+        Trail::Thrust => return,
         Trail::Ring => (&assets.ring, &assets.hook, 0.0, 0.22),
         Trail::Arc { tilt } => (&assets.mesh, &assets.material, tilt, 0.14),
     };

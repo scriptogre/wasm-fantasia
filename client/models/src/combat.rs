@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use game_core::combat::HIT_FRACTION;
-use game_core::weapons::{self, Attack};
+use game_core::weapons::{Attack, Weapon};
 
 pub fn plugin(app: &mut App) {
     app.register_type::<Health>()
@@ -45,6 +45,11 @@ impl Default for Health {
 #[derive(Component, Reflect, Debug, Clone, Default)]
 #[reflect(Component)]
 pub struct AttackState {
+    #[reflect(ignore)]
+    pub weapon: Weapon,
+    // Snapshot on press. Switching during windup must not change the hit.
+    #[reflect(ignore)]
+    pub attacking_with: Weapon,
     pub attack_count: u32,
     /// Enemy this swing dashes to.
     pub target: Option<Entity>,
@@ -53,7 +58,7 @@ pub struct AttackState {
 
 impl AttackState {
     pub fn get_attack(&self) -> Attack {
-        weapons::get_attack(self.attack_count)
+        self.attacking_with.get_attack(self.attack_count)
     }
 
     pub fn get_animation(&self) -> crate::Animation {
@@ -96,6 +101,7 @@ impl AttackState {
     }
 
     pub fn start_attack(&mut self, target: Option<Entity>) {
+        self.attacking_with = self.weapon;
         self.attack_count += 1;
         self.target = target;
         self.remaining = self.get_duration();
@@ -112,6 +118,18 @@ impl AttackState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_the_current_attack_when_switching_weapons() {
+        let mut state = AttackState::default();
+        state.start_attack(None);
+        let jab = state.get_attack();
+        state.weapon = Weapon::Spear;
+        assert_eq!(state.get_attack(), jab);
+        assert!(state.advance(1.0, 1.0));
+        state.start_attack(None);
+        assert_eq!(state.get_attack(), Weapon::Spear.get_attack(2));
+    }
 
     #[test]
     fn hit_and_recovery_follow_swing_speed() {
