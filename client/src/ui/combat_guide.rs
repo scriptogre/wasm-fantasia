@@ -159,7 +159,7 @@ fn build_trigger(topic: Topic) -> impl Bundle {
     (
         Node {
             align_items: AlignItems::Center,
-            min_width: Px(88.0),
+            min_width: Px(100.0),
             flex_grow: 1.0,
             max_width: Px(260.0),
             ..default()
@@ -172,6 +172,9 @@ fn build_trigger(topic: Topic) -> impl Bundle {
                 Outline::default(),
                 Node {
                     min_height: Px(44.0),
+                    min_width: Px(76.0),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
                     padding: UiRect::axes(Px(6.0), Px(6.0)),
                     align_items: AlignItems::Center,
                     ..default()
