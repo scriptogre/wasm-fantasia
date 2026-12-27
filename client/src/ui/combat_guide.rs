@@ -172,15 +172,19 @@ fn build_trigger(topic: Topic) -> impl Bundle {
                 Outline::default(),
                 Node {
                     min_height: Px(44.0),
-                    min_width: Px(76.0),
+                    width: Px(82.0),
                     flex_shrink: 0.0,
                     justify_content: JustifyContent::Center,
                     padding: UiRect::axes(Px(6.0), Px(6.0)),
                     align_items: AlignItems::Center,
                     ..default()
                 },
-                children![label(
-                    Props::new(text).font_size(13.0).color(colors::INK_SOFT)
+                children![(
+                    Text::new(text),
+                    TextFont::from_font_size(13.0),
+                    TextColor(colors::INK_SOFT),
+                    TextLayout::no_wrap(),
+                    Pickable::IGNORE,
                 )],
                 observe(move |on: On<PointerOver>, mut commands: Commands| {
                     if !matches!(on.pointer.id, bevy::picking::pointer::PointerId::Touch(_)) {
@@ -301,7 +305,10 @@ fn build_details(topic: Topic) -> impl Bundle {
                 column(280.0, 550.0),
                 children![
                     rule(),
-                    build_interaction(Topic::Crit, "multiplies damage and knockback before a hit.".into()),
+                    build_interaction(
+                        Topic::Crit,
+                        "multiplies damage and knockback before a hit.".into()
+                    ),
                     build_interaction(Topic::Fury, gain),
                 ]
             ),
