@@ -92,11 +92,11 @@ fn setup_menu(
                         },
                         children![
                             btn(
-                                Props::new("Runes")
-                                    .icon("runes")
+                                Props::new("Combat")
+                                    .icon("combat")
                                     .palette_set(PaletteSet::ghost()),
                                 |_: On<Activate>, mut commands: Commands| {
-                                    commands.trigger(GoTo(Screen::Runes));
+                                    commands.trigger(GoTo(Screen::Combat));
                                 }
                             ),
                             btn(

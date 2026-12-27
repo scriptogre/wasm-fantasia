@@ -2,7 +2,6 @@ use crate::combat::{AttackState, Combatant, Health, PlayerCombatant};
 use crate::models::combat::{Stat, Stats};
 use crate::models::player::{JOG_FOOT_CONTACTS, SPRINT_FOOT_CONTACTS};
 use crate::scene::GameLayer;
-use crate::scripting::EntityBehaviors;
 use crate::*;
 use avian3d::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
@@ -193,13 +192,6 @@ pub fn spawn_player(
                 .with(Stat::AttackArc, defaults::ATTACK_ARC)
                 .with(Stat::CritChance, defaults::CRIT_CHANCE)
                 .with(Stat::CritMultiplier, defaults::CRIT_MULTIPLIER),
-            // Rune scripting: behavior hooks
-            EntityBehaviors(
-                game_core::runtime::registry::DEFAULT_BEHAVIORS
-                    .iter()
-                    .map(|id| (*id).into())
-                    .collect(),
-            ),
         ))
         // spawn character mesh as child to adjust mesh position relative to the player origin
         .with_children(|parent| {

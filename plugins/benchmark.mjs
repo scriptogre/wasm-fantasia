@@ -38,16 +38,13 @@ try {
     });
     const host = instance.exports;
     memory = host.memory;
-    let before = performance.now();
-    host.setup_rune();
-    const runeSetupMs = performance.now() - before;
     const component = new Uint8Array(await (await fetch('/target/wasm32-wasip2/release/fury_plugin.wasm')).arrayBuffer());
     const ptr = host.reserve_component(component.length);
     new Uint8Array(memory.buffer, ptr, component.length).set(component);
-    before = performance.now();
+    const before = performance.now();
     host.load_component();
     const wasmiSetupMs = performance.now() - before;
-    const labels = ['Rune 0.14.1', 'Component via nested Wasmi', 'Component via browser JIT', 'Rust linked directly'];
+    const labels = ['Rust linked directly', 'Component via nested Wasmi', 'Component via browser JIT'];
     let checked = 0;
     const read = (backend, stacks, critical) => {
       const pointer = host.check(backend, stacks, critical);
@@ -55,8 +52,8 @@ try {
     };
     for (let stacks = 0n; stacks <= 12n; stacks++) {
       for (const critical of [0, 1]) {
-        const expected = JSON.stringify(read(3, stacks, critical));
-        for (let backend = 0; backend < 4; backend++) {
+        const expected = JSON.stringify(read(0, stacks, critical));
+        for (const backend of [1, 2]) {
           if (JSON.stringify(read(backend, stacks, critical)) !== expected) throw Error(`Mismatch: ${labels[backend]}, ${stacks}, ${critical}`);
         }
         checked++;
@@ -64,7 +61,7 @@ try {
     }
     for (const stacks of [-(2n ** 63n), -1n, 13n, 2n ** 63n - 1n]) {
       for (const critical of [0, 1]) {
-        const expected = JSON.stringify(read(3, stacks, critical));
+        const expected = JSON.stringify(read(0, stacks, critical));
         for (const backend of [1, 2]) {
           if (JSON.stringify(read(backend, stacks, critical)) !== expected) throw Error('Invalid state mismatch');
         }
@@ -85,8 +82,8 @@ try {
           const pointer = host.check_batch(backend, stacks, length, 17);
           return JSON.stringify(Array.from(new BigUint64Array(memory.buffer, pointer, 3), String));
         };
-        const expected = readBatch(3);
-        for (let backend = 0; backend < 4; backend++) {
+        const expected = readBatch(0);
+        for (let backend = 0; backend < labels.length; backend++) {
           if (readBatch(backend) !== expected) throw Error(`Batch mismatch: ${labels[backend]}, ${length}, ${stacks}`);
         }
         checked++;
@@ -97,7 +94,7 @@ try {
         ? host.benchmark(backend, count, seed)
         : host.benchmark_batch(backend, count, length, seed);
       const batches = labels.map(() => 1000);
-      for (let backend = 0; backend < 4; backend++) {
+      for (let backend = 0; backend < labels.length; backend++) {
         for (let warmup = 0; warmup < 5; warmup++) run(backend, 1000, warmup);
         for (;;) {
           const before = performance.now();
@@ -108,18 +105,18 @@ try {
       }
       const samples = labels.map(() => []);
       for (let round = 0; round < 9; round++) {
-        for (let slot = 0; slot < 4; slot++) {
-          const backend = (slot + round) % 4;
+        for (let slot = 0; slot < labels.length; slot++) {
+          const backend = (slot + round) % labels.length;
           const before = performance.now();
           const checksum = run(backend, batches[backend], round * 997);
           samples[backend].push((performance.now() - before) * 1000 / batches[backend] / length);
-          if (checksum !== run(3, batches[backend], round * 997)) throw Error('Benchmark checksum mismatch');
+          if (checksum !== run(0, batches[backend], round * 997)) throw Error('Benchmark checksum mismatch');
         }
       }
       return { hitsPerCall: length, results: labels.map((name, i) => ({ name, msPer1000Hits: [...samples[i]].sort((a, b) => a - b)[4], samples: samples[i], callsPerSample: batches[i] })) };
     };
     return { userAgent: navigator.userAgent, checked, replacement: true,
-      setupMs: { rune: runeSetupMs, nestedComponent: wasmiSetupMs, browserComponent: jcoLoadMs },
+      setupMs: { nestedComponent: wasmiSetupMs, browserComponent: jcoLoadMs },
       measurements: [1, 8, 64].map(measure),
     };
   });

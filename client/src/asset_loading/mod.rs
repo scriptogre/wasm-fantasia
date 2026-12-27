@@ -119,7 +119,6 @@ impl AudioSources {
         "audio/sfx/sprint_step4.ogg",
         "audio/sfx/sprint_step5.ogg",
     ];
-    pub const PUNCH: &'static str = "audio/sfx/punch.wav";
     pub const GAMEPLAY: &'static str = "audio/music/embrace-the-fight.ogg";
 }
 
@@ -134,7 +133,7 @@ impl FromWorld for AudioSources {
             steps: footsteps(Self::STEPS),
             jog_steps: footsteps(Self::JOG_STEPS),
             sprint_steps: footsteps(Self::SPRINT_STEPS),
-            punch: a.load(Self::PUNCH),
+            punch: a.load(game_core::weapons::IMPACT_SOUND),
             music: a.load(Self::GAMEPLAY),
             hover: a.load(Self::BTN_HOVER),
             press: a.load(Self::BTN_PRESS),

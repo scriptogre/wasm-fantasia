@@ -4,6 +4,12 @@ use crate::combat::{
 };
 use std::time::Duration;
 
+pub const NAME: &str = "Fists";
+pub const LUNGE_RANGE: f32 = 6.0;
+pub const LUNGE_STOP: f32 = 1.5;
+pub const LUNGE_SPEED: f32 = 40.0;
+pub const IMPACT_SOUND: &str = "audio/sfx/punch.wav";
+
 pub const COMBO: [Attack; 3] = [JAB, CROSS, FINISHER];
 
 pub fn get_attack(sequence: u32) -> Attack {
@@ -27,9 +33,10 @@ const JAB: Attack = Attack {
         visual_duration: Duration::from_millis(140),
     },
     hit: Hit {
-        ability: "melee_attack",
+        damage_multiplier: 1.0,
         knockback: Knockback {
             direction: KnockbackDirection::Outward,
+            strength_multiplier: 1.0,
             lift_speed: 3.0,
         },
         feedback: HitFeedback::standard(false),
@@ -61,9 +68,10 @@ const FINISHER: Attack = Attack {
         visual_duration: Duration::from_millis(220),
     },
     hit: Hit {
-        ability: "finisher",
+        damage_multiplier: 2.0,
         knockback: Knockback {
             direction: KnockbackDirection::Outward,
+            strength_multiplier: 1.6,
             lift_speed: 5.5,
         },
         feedback: HitFeedback::standard(true),
@@ -83,18 +91,11 @@ fn repeat_combo_after_finisher() {
 fn push_the_same_group_forward_or_outward() {
     use glam::{Vec2, Vec3Swizzles};
     let mut attack = FINISHER;
+    attack.hit.knockback.strength_multiplier = 1.0;
     let push = |attack: Attack| attack.hit.knockback.apply(Vec2::X, Vec2::NEG_Y, 6.0);
     assert_eq!(push(attack).xz(), Vec2::X * 6.0);
     attack.hit.knockback.direction = KnockbackDirection::Forward;
     assert_eq!(push(attack).xz(), Vec2::NEG_Y * 6.0);
-    let mut source = crate::runtime::Combatant {
-        attack_range: 4.0,
-        attack_arc: 180.0,
-        dir_z: -1.0,
-        ..Default::default()
-    };
-    JAB.area.apply_to(&mut source);
-    assert!(!source.can_reach(0.0, 0.0, 2.0));
-    attack.area.apply_to(&mut source);
-    assert!(source.can_reach(0.0, 0.0, 2.0));
+    assert!(!JAB.area.contains(Vec2::Y, Vec2::NEG_Y));
+    assert!(attack.area.contains(Vec2::Y, Vec2::NEG_Y));
 }

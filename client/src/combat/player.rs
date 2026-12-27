@@ -2,12 +2,10 @@ use super::*;
 use crate::models::combat::{Stat, Stats};
 use crate::player::ControlScheme;
 use crate::player::control::{GroundPoundImpact, GroundPoundState, InputBuffer};
-use crate::scripting::{EntityBehaviors, ScriptRegistryRes};
 use avian3d::prelude::LinearVelocity;
 use bevy_enhanced_input::prelude::Fire;
 use bevy_tnua::prelude::TnuaController;
-use game_core::combat::{Hit, HitFeedback, defaults, ground_pound};
-use game_core::runtime::types::Combatant as ScriptCombatant;
+use game_core::combat::{Attacker, Strike, defaults};
 
 /// Visual constants for attack effects
 pub const VFX_RANGE: f32 = defaults::ATTACK_RANGE;
@@ -44,8 +42,16 @@ fn buffer_attack(_: On<Fire<AttackInput>>, mut buffer: ResMut<InputBuffer>) {
 fn start_buffered_attack(
     mut buffer: ResMut<InputBuffer>,
     mut players: Query<
-        (&mut AttackState, &mut Transform, &TnuaController<ControlScheme>),
-        (With<PlayerCombatant>, Without<Enemy>, Without<GroundPoundState>),
+        (
+            &mut AttackState,
+            &mut Transform,
+            &TnuaController<ControlScheme>,
+        ),
+        (
+            With<PlayerCombatant>,
+            Without<Enemy>,
+            Without<GroundPoundState>,
+        ),
     >,
     enemies: Query<(Entity, &Transform), LiveEnemy>,
 ) {
@@ -89,167 +95,71 @@ fn tick_attack_state(
     }
 }
 
-/// Build a `ScriptCombatant` from ECS state.
-fn build_combatant(
-    entity: Entity,
-    transform: &Transform,
-    health: &Health,
-    stats: Option<&Stats>,
-) -> ScriptCombatant {
-    let pos = transform.translation;
-    let fwd = transform.forward().as_vec3();
-    let default_stats = Stats::default();
-    let s = stats.unwrap_or(&default_stats);
-    ScriptCombatant {
-        id: entity.to_bits(),
-        pos_x: pos.x,
-        pos_y: pos.y,
-        pos_z: pos.z,
-        dir_x: fwd.x,
-        dir_z: fwd.z,
-        health: health.current,
-        max_health: health.max,
-        attack_damage: s.get(&Stat::AttackDamage).max(defaults::ATTACK_DAMAGE),
-        crit_chance: s.get(&Stat::CritChance).max(defaults::CRIT_CHANCE),
-        crit_multiplier: s.get(&Stat::CritMultiplier).max(defaults::CRIT_MULTIPLIER),
-        knockback_force: s.get(&Stat::Knockback).max(defaults::KNOCKBACK),
-        attack_range: s.get(&Stat::AttackRange).max(defaults::ATTACK_RANGE),
-        attack_arc: s.get(&Stat::AttackArc).max(defaults::ATTACK_ARC),
-        attack_speed: s.get(&Stat::AttackSpeed).max(defaults::ATTACK_SPEED),
-        fury_stacks: s.get(&Stat::Stacks) as i64,
-        attack_speed_bonus: 0.0,
-        cooldown_ready: true,
-        speed: 0.0,
-    }
-}
-
-/// Map a stat name string from Rune scripts to the `Stat` enum.
-fn stat_from_name(name: &str) -> Stat {
-    match name {
-        "fury_stacks" => Stat::Stacks,
-        "attack_damage" => Stat::AttackDamage,
-        "attack_speed" => Stat::AttackSpeed,
-        "crit_chance" => Stat::CritChance,
-        "crit_multiplier" => Stat::CritMultiplier,
-        "knockback" => Stat::Knockback,
-        "attack_range" => Stat::AttackRange,
-        "attack_arc" => Stat::AttackArc,
-        "health" => Stat::Health,
-        "max_health" => Stat::MaxHealth,
-        _ => Stat::Custom(name.to_string()),
-    }
-}
-
-type Attacker<'a> = (
-    Entity,
-    &'a Transform,
-    &'a Health,
-    &'a mut Stats,
-    &'a AttackState,
-    Option<&'a EntityBehaviors>,
-);
+type Fighter<'a> = (Entity, &'a Transform, &'a mut Stats, &'a AttackState);
 type Target<'a> = (Entity, &'a Transform, &'a Health);
 
 fn on_attack_hit(
     trigger: On<AttackIntent>,
-    mut players: Query<Attacker, With<PlayerCombatant>>,
+    mut players: Query<Fighter, With<PlayerCombatant>>,
     enemies: Query<Target, LiveEnemy>,
-    registry: Res<ScriptRegistryRes>,
     mut commands: Commands,
 ) {
     if let Ok(player) = players.get_mut(trigger.attacker) {
-        predict_attack(player, None, &enemies, &registry, &mut commands);
+        let origin = player.1.translation;
+        let strike = Strike::Weapon(player.3.get_attack());
+        predict_attack(player, origin, strike, &enemies, &mut commands);
     }
 }
 
 fn on_ground_pound_hit(
     trigger: On<GroundPoundImpact>,
-    mut players: Query<Attacker, With<PlayerCombatant>>,
+    mut players: Query<Fighter, With<PlayerCombatant>>,
     enemies: Query<Target, LiveEnemy>,
-    registry: Res<ScriptRegistryRes>,
     mut commands: Commands,
 ) {
     if let Ok(player) = players.single_mut() {
         predict_attack(
             player,
-            Some(trigger.position),
+            trigger.position,
+            Strike::Slam,
             &enemies,
-            &registry,
             &mut commands,
         );
     }
 }
 
 fn predict_attack(
-    player: bevy::ecs::query::QueryItem<'_, '_, Attacker<'_>>,
-    impact: Option<Vec3>,
+    player: bevy::ecs::query::QueryItem<'_, '_, Fighter<'_>>,
+    origin: Vec3,
+    strike: Strike,
     enemies: &Query<Target, LiveEnemy>,
-    registry: &ScriptRegistryRes,
     commands: &mut Commands,
 ) {
-    let (attacker, transform, health, mut stats, attack, behaviors) = player;
-    let mut source = build_combatant(attacker, transform, health, Some(&stats));
-    let strike = if let Some(pos) = impact {
-        source.pos_x = pos.x;
-        source.pos_y = pos.y;
-        source.pos_z = pos.z;
-        source.attack_range = ground_pound::RADIUS;
-        source.attack_arc = 360.0;
-        Hit::ground_pound(ground_pound::LAUNCH)
-    } else {
-        let swing = attack.get_attack();
-        swing.area.apply_to(&mut source);
-        swing.hit
+    let (source, transform, mut stats, attack) = player;
+    let attacker = Attacker {
+        origin,
+        forward: transform.forward().xz().normalize_or_zero(),
+        sequence: attack.attack_count,
+        damage: stats.get(&Stat::AttackDamage).max(defaults::ATTACK_DAMAGE),
+        knockback: stats.get(&Stat::Knockback).max(defaults::KNOCKBACK),
+        range: stats.get(&Stat::AttackRange).max(defaults::ATTACK_RANGE),
+        arc: stats.get(&Stat::AttackArc).max(defaults::ATTACK_ARC),
+        crit_chance: stats.get(&Stat::CritChance).max(defaults::CRIT_CHANCE),
+        crit_multiplier: stats
+            .get(&Stat::CritMultiplier)
+            .max(defaults::CRIT_MULTIPLIER),
     };
-    let origin = impact.unwrap_or(transform.translation);
-    let forward = transform.forward().xz().normalize_or_zero();
     let targets = enemies
         .iter()
-        .filter(|(_, tf, hp)| {
-            let p = tf.translation;
-            !hp.is_dead() && source.can_reach(p.x, p.y, p.z)
-        })
-        .map(|(e, tf, hp)| build_combatant(e, tf, hp, None))
-        .collect();
-    let behaviors = behaviors.map(|b| b.0.clone()).unwrap_or_default();
-    let result = match registry.0.resolve_attack(
-        strike.ability,
-        source,
-        targets,
-        behaviors,
-        game_core::rng::roll_attack(attack.attack_count),
-    ) {
-        Ok(result) => result,
-        Err(e) => {
-            warn!("Rune attack failed: {e}");
-            return;
-        }
-    };
-    if let Some(fury) = result.fury {
-        stats.fury = fury;
-    }
-    for (name, value) in result.stats {
-        stats.set(stat_from_name(&name), value);
-    }
-    for (id, hit) in result.hits {
-        let target = Entity::from_bits(id);
-        let Ok((_, tf, _)) = enemies.get(target) else {
-            continue;
-        };
-        let force = strike
-            .knockback
-            .apply((tf.translation - origin).xz(), forward, hit.knockback);
+        .map(|(e, tf, hp)| (e, tf.translation, hp.current));
+    for (target, hit) in attacker.resolve(strike, &mut stats.fury, targets) {
         commands.trigger(DamageDealt {
-            source: attacker,
+            source,
             target,
             damage: hit.damage,
-            force,
+            force: hit.force,
             is_crit: hit.is_crit,
-            feedback: if hit.is_crit {
-                HitFeedback::standard(true)
-            } else {
-                strike.feedback
-            },
+            feedback: hit.feedback,
         });
     }
 }
@@ -257,26 +167,12 @@ fn predict_attack(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::Arc, time::Duration};
+    use std::time::Duration;
 
     #[test]
     fn fury_reaches_attack_speed_refreshes_and_expires() {
-        let mut registry = game_core::runtime::ScriptRegistry::new();
-        registry
-            .register(
-                "stacking".into(),
-                include_str!("../../../core/runes/behaviors/stacking.rune"),
-            )
-            .unwrap();
-        registry
-            .register(
-                "melee_attack".into(),
-                include_str!("../../../core/runes/abilities/melee_attack.rune"),
-            )
-            .unwrap();
         let mut app = App::new();
-        app.insert_resource(ScriptRegistryRes(Arc::new(registry)))
-            .insert_resource(Time::<Real>::default())
+        app.insert_resource(Time::<Real>::default())
             .add_observer(on_attack_hit)
             .add_systems(Update, tick_fury);
         let mut jab = AttackState::default();
@@ -289,7 +185,6 @@ mod tests {
                 Transform::default(),
                 Health::new(100.0),
                 Stats::new().with(Stat::AttackSpeed, 1.5),
-                EntityBehaviors(vec!["stacking".into()]),
             ))
             .id();
         app.world_mut().spawn((
@@ -322,5 +217,87 @@ mod tests {
         let stats = app.world().get::<Stats>(attacker).unwrap();
         assert_eq!(stats.get(&Stat::Stacks), 0.0);
         assert_eq!(stats.get(&Stat::AttackSpeed), 1.5);
+    }
+
+    #[derive(Resource, Default)]
+    struct Hits(Vec<DamageDealt>);
+
+    #[test]
+    fn fists_and_slam_apply_their_own_hit_rules() {
+        let mut app = App::new();
+        app.init_resource::<Hits>()
+            .add_observer(on_attack_hit)
+            .add_observer(on_ground_pound_hit)
+            .add_observer(|hit: On<DamageDealt>, mut hits: ResMut<Hits>| {
+                hits.0.push(hit.event().clone());
+            });
+        let world = app.world_mut();
+        let attacker = world
+            .spawn((
+                PlayerCombatant,
+                AttackState::default(),
+                Transform::default(),
+                Health::default(),
+                Stats::new(),
+            ))
+            .id();
+        let front = world
+            .spawn((
+                Enemy,
+                Transform::from_xyz(0.0, 0.0, -2.0),
+                Health::new(500.0),
+            ))
+            .id();
+        let back = world
+            .spawn((Enemy, Transform::from_xyz(0.0, 0.0, 2.0), Health::new(30.0)))
+            .id();
+        world.spawn((
+            Enemy,
+            Transform::from_xyz(0.0, 3.0, -1.0),
+            Health::new(500.0),
+        ));
+
+        for power in [1.0, 2.5] {
+            world
+                .get_mut::<AttackState>(attacker)
+                .unwrap()
+                .start_attack(None);
+            world.trigger(AttackIntent { attacker });
+            world.flush();
+            let hits = std::mem::take(&mut world.resource_mut::<Hits>().0);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].target, front);
+            assert_eq!(hits[0].damage, 25.0 * power);
+            assert_eq!(hits[0].force, Vec3::new(0.0, 3.0, -6.0 * power));
+        }
+
+        world
+            .get_mut::<AttackState>(attacker)
+            .unwrap()
+            .start_attack(None);
+        world.trigger(AttackIntent { attacker });
+        world.flush();
+        let hits = std::mem::take(&mut world.resource_mut::<Hits>().0);
+        assert_eq!(hits.len(), 2);
+        let hit = |id| hits.iter().find(|h| h.target == id).unwrap();
+        assert_eq!(hit(front).damage, 50.0);
+        assert_eq!(hit(back).damage, 30.0);
+        assert_eq!(hit(back).force, Vec3::new(0.0, 5.5, 9.6));
+        assert_eq!(world.get::<Stats>(attacker).unwrap().fury.stacks, 6);
+
+        world
+            .get_mut::<Stats>(attacker)
+            .unwrap()
+            .set(Stat::Stacks, 10.0);
+        world.trigger(GroundPoundImpact {
+            position: Vec3::ZERO,
+        });
+        world.flush();
+        let hits = &world.resource::<Hits>().0;
+        assert_eq!(hits.len(), 2);
+        let hit = hits.iter().find(|h| h.target == front).unwrap();
+        assert_eq!(hit.damage, 200.0);
+        assert_eq!(hit.force, Vec3::new(0.0, 8.0, -20.0));
+        assert_eq!(world.get::<Stats>(attacker).unwrap().fury.stacks, 0);
     }
 }

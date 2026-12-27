@@ -16,7 +16,7 @@ use crate::player::control::{Footstep, GroundPoundImpact, JumpLaunched, LandingI
 
 pub fn plugin(app: &mut App) {
     app.add_observer(on_hit_flash)
-        .add_observer(on_phantom_fist)
+        .add_observer(on_attack_trail)
         .add_observer(on_debug_hitbox)
         .add_systems(
             Startup,
@@ -205,7 +205,7 @@ fn create_arc_mesh(radius: f32, arc_angle: f32, height: f32, segments: u32) -> M
         .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
 
-fn on_phantom_fist(
+fn on_attack_trail(
     on: On<AttackIntent>,
     transforms: Query<(&Transform, &crate::combat::AttackState)>,
     assets: Option<Res<ArcSlashAssets>>,

@@ -1,6 +1,0 @@
-use gameplay::*;
-
-pub fn on_hit(source, target, hit) {
-    grant_fury(source, hit);
-    hit
-}

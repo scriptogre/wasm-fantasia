@@ -1,6 +1,7 @@
 //! Shared combat logic — constants, hit detection, timing, feedback.
 
-use crate::fury::Fury;
+use crate::fury::{self, Fury};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::time::Duration;
 
 pub const KILL_GOAL: u32 = 40;
@@ -25,11 +26,6 @@ pub mod defaults {
     pub const CRIT_MULTIPLIER: f32 = 2.5;
     pub const ATTACK_RANGE: f32 = 4.0;
     pub const ATTACK_ARC: f32 = 180.0;
-    /// A swing dashes to an enemy this close.
-    pub const LUNGE_RANGE: f32 = 6.0;
-    /// The dash ends this far from the enemy.
-    pub const LUNGE_STOP: f32 = 1.5;
-    pub const LUNGE_SPEED: f32 = 40.0;
     /// Max vertical distance between attacker and target for a hit to land.
     pub const ATTACK_VERTICAL_REACH: f32 = 2.0;
     /// Knockback velocity in m/s applied as an impulse. Crits multiply this by CritMultiplier.
@@ -363,17 +359,23 @@ impl AttackArea {
         }
     }
 
-    pub fn apply_to(self, source: &mut crate::runtime::Combatant) {
-        let area = self.scale_by_stats(source.attack_range, source.attack_arc);
-        source.attack_range = area.get_radius();
-        source.attack_arc = area.get_angle();
+    pub fn contains(self, offset: Vec2, forward: Vec2) -> bool {
+        let distance_sq = offset.length_squared();
+        distance_sq <= self.get_radius().powi(2)
+            && match self {
+                Self::Circle { .. } => true,
+                Self::Arc { angle, .. } => {
+                    distance_sq <= 0.0001
+                        || forward.dot(offset.normalize()) >= (angle.to_radians() / 2.0).cos()
+                }
+            }
     }
 }
 
 /// What to apply to each target in the attack area.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
-    pub ability: &'static str,
+    pub damage_multiplier: f32,
     pub knockback: Knockback,
     pub feedback: HitFeedback,
 }
@@ -381,6 +383,7 @@ pub struct Hit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Knockback {
     pub direction: KnockbackDirection,
+    pub strength_multiplier: f32,
     pub lift_speed: f32,
 }
 
@@ -391,53 +394,130 @@ pub enum KnockbackDirection {
 }
 
 impl Knockback {
-    pub fn apply(self, offset: glam::Vec2, forward: glam::Vec2, strength: f32) -> glam::Vec3 {
+    pub fn apply(self, offset: Vec2, forward: Vec2, strength: f32) -> Vec3 {
         let direction = match self.direction {
             KnockbackDirection::Outward => offset.normalize_or(forward),
             KnockbackDirection::Forward => forward,
         };
-        let push = direction * strength;
-        glam::Vec3::new(push.x, self.lift_speed, push.y)
+        let push = direction * (strength * self.strength_multiplier);
+        Vec3::new(push.x, self.lift_speed, push.y)
     }
 }
 
-impl Hit {
-    pub fn ground_pound(lift_speed: f32) -> Self {
-        Self {
-            ability: "ground_pound",
-            knockback: Knockback {
-                direction: KnockbackDirection::Outward,
-                lift_speed,
+pub enum Strike {
+    Weapon(Attack),
+    Slam,
+    Landing(f32),
+}
+
+pub struct Attacker {
+    pub origin: Vec3,
+    pub forward: Vec2,
+    pub sequence: u32,
+    pub damage: f32,
+    pub knockback: f32,
+    pub range: f32,
+    pub arc: f32,
+    pub crit_chance: f32,
+    pub crit_multiplier: f32,
+}
+
+/// One target's result after stats, critical hits and remaining health.
+pub struct ResolvedHit {
+    pub damage: f32,
+    pub force: Vec3,
+    pub is_crit: bool,
+    pub feedback: HitFeedback,
+}
+
+struct Impact {
+    area: AttackArea,
+    hit: Hit,
+    base_knockback: f32,
+}
+
+impl Attacker {
+    fn compute_impact(&self, strike: Strike, charged: bool) -> Impact {
+        let slam = |radius: f32, power, lift_speed| Impact {
+            area: AttackArea::Circle {
+                radius: radius.min(if charged { ground_pound::RADIUS } else { 3.6 }),
             },
-            feedback: HitFeedback::standard(true),
+            hit: Hit {
+                damage_multiplier: power * if charged { 2.0 } else { 1.0 },
+                knockback: Knockback {
+                    direction: KnockbackDirection::Outward,
+                    strength_multiplier: 1.0,
+                    lift_speed,
+                },
+                feedback: HitFeedback::standard(true),
+            },
+            base_knockback: ground_pound::KNOCKBACK,
+        };
+        match strike {
+            Strike::Weapon(attack) => Impact {
+                area: attack.area.scale_by_stats(self.range, self.arc),
+                hit: attack.hit,
+                base_knockback: self.knockback,
+            },
+            Strike::Slam => slam(
+                ground_pound::RADIUS,
+                ground_pound::DAMAGE_MULTIPLIER,
+                ground_pound::LAUNCH,
+            ),
+            Strike::Landing(speed) => {
+                let (radius, _, launch) = landing_aoe::scaled_params(speed);
+                slam(radius, landing_aoe::DAMAGE_MULTIPLIER, launch)
+            }
         }
     }
-}
 
-/// 2D cone check on XZ plane. Returns true if target is within range and arc.
-pub fn cone_hit_check(
-    origin: glam::Vec2,
-    forward: glam::Vec2,
-    target: glam::Vec2,
-    range: f32,
-    half_arc_cos: f32,
-) -> bool {
-    let delta = target - origin;
-    let dist = delta.length();
-
-    if dist > range {
-        return false;
-    }
-
-    if dist > 0.01 {
-        let dir = delta / dist;
-        let dot = forward.dot(dir);
-        if dot < half_arc_cos {
-            return false;
+    /// Each host keeps its own target type: a Bevy entity or a database row.
+    pub fn resolve<T>(
+        &self,
+        strike: Strike,
+        fury: &mut Fury,
+        targets: impl Iterator<Item = (T, Vec3, f32)>,
+    ) -> Vec<(T, ResolvedHit)> {
+        let charged = fury.stacks >= SLAM_FURY && !matches!(strike, Strike::Weapon(_));
+        let impact = self.compute_impact(strike, charged);
+        let is_crit = crate::rng::roll_attack(self.sequence) < self.crit_chance;
+        let multiplier = if is_crit { self.crit_multiplier } else { 1.0 };
+        let damage = self.damage * impact.hit.damage_multiplier * multiplier;
+        let strength = impact.base_knockback * multiplier;
+        let feedback = if is_crit && !impact.hit.feedback.heavy {
+            HitFeedback::standard(true)
+        } else {
+            impact.hit.feedback
+        };
+        let mut hits = Vec::new();
+        for (target, position, health) in targets {
+            let delta = position - self.origin;
+            if !delta.is_finite()
+                || health <= 0.0
+                || delta.y.abs() > defaults::ATTACK_VERTICAL_REACH
+                || !impact.area.contains(delta.xz(), self.forward)
+            {
+                continue;
+            }
+            hits.push((
+                target,
+                ResolvedHit {
+                    damage: damage.min(health).max(0.0),
+                    force: impact
+                        .hit
+                        .knockback
+                        .apply(delta.xz(), self.forward, strength),
+                    is_crit,
+                    feedback,
+                },
+            ));
+            *fury = fury::on_hit(fury.stacks, is_crit);
         }
+        if charged {
+            *fury = Fury::default();
+        }
+        hits
     }
-
-    true
 }
 
 /// Check if enough time has passed since last attack (respecting attack speed).
@@ -450,6 +530,20 @@ pub fn can_attack(last_attack_micros: i64, now_micros: i64, attack_speed: f32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn make_attacker() -> Attacker {
+        Attacker {
+            origin: Vec3::ZERO,
+            forward: Vec2::NEG_Y,
+            sequence: 1,
+            damage: 25.0,
+            knockback: 6.0,
+            range: 4.0,
+            arc: 180.0,
+            crit_chance: 0.0,
+            crit_multiplier: 2.5,
+        }
+    }
 
     #[test]
     fn extend_windup_without_shortening_recovery() {
@@ -480,6 +574,47 @@ mod tests {
             circle.scale_by_stats(6.0, 240.0),
             AttackArea::Circle { radius: 7.5 }
         );
+    }
+
+    #[test]
+    fn miss_keeps_fury_unless_the_slam_was_charged() {
+        let attacker = make_attacker();
+        let charged = fury::on_hit(SLAM_FURY - 1, false);
+        let mut fury = charged;
+        let outside = [((), Vec3::Z * 7.0, 100.0)];
+        let punch = Strike::Weapon(crate::weapons::get_attack(1));
+        assert!(
+            attacker
+                .resolve(punch, &mut fury, outside.into_iter())
+                .is_empty()
+        );
+        assert_eq!(fury, charged);
+        assert!(
+            attacker
+                .resolve(Strike::Slam, &mut fury, outside.into_iter())
+                .is_empty()
+        );
+        assert_eq!(fury, Fury::default());
+    }
+
+    #[test]
+    fn landing_caps_range_and_uses_one_crit_roll_for_the_group() {
+        let attacker = Attacker {
+            crit_chance: 1.0,
+            ..make_attacker()
+        };
+        let mut fury = Fury::default();
+        let targets = [
+            (1, Vec3::Z * 3.5, 800.0),
+            (2, Vec3::X, 100.0),
+            (3, Vec3::X * 4.0, 800.0),
+        ];
+        let hits = attacker.resolve(Strike::Landing(25.0), &mut fury, targets.into_iter());
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().all(|(_, hit)| hit.is_crit));
+        assert_eq!(hits[0].1.damage, 500.0);
+        assert_eq!(hits[1].1.damage, 100.0);
+        assert_eq!(fury.stacks, 6);
     }
 
     #[test]
@@ -527,6 +662,7 @@ mod tests {
 /// Ground pound AOE constants.
 pub mod ground_pound {
     pub const RADIUS: f32 = 6.0;
+    pub const DAMAGE_MULTIPLIER: f32 = 4.0;
     pub const KNOCKBACK: f32 = 20.0;
     pub const LAUNCH: f32 = 8.0;
     /// Minimum downward velocity to allow ground pound activation.

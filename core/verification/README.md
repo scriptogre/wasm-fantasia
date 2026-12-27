@@ -18,4 +18,4 @@ cargo test -p game-core
 
 The gate checks all `i64` counts and `u64` times, then rejects eight broken variants. Cargo excludes only the verification annotations; the executable bodies stay identical.
 
-Proofs cover Fury's integer transitions. Engine clocks, float conversion, Rune hooks, networking and plugin adapters need runtime tests. Other mechanics have no Verus guarantees.
+Proofs cover Fury's integer transitions. Engine clocks, float conversion, networking and plugin adapters need runtime tests. Other mechanics have no Verus guarantees.

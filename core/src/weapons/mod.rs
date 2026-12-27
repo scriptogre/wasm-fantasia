@@ -1,6 +1,6 @@
 mod fists;
 
-pub use fists::{COMBO, get_attack};
+pub use fists::{COMBO, IMPACT_SOUND, LUNGE_RANGE, LUNGE_SPEED, LUNGE_STOP, NAME, get_attack};
 
 // TODO: Spear launches one enemy straight ahead.
 // TODO: Pull gathers enemies. Dash crosses the pack without resetting the combo.
