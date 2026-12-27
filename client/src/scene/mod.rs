@@ -1,8 +1,10 @@
-//! Dark animus-style scene - minimal grid floor fading into void
+//! A dark arena: a tiled floor that answers impacts, lit to carve bodies out of the void.
 use crate::*;
 use avian3d::prelude::*;
 use bevy::light::CascadeShadowConfigBuilder;
 use bevy_skein::SkeinPlugin;
+
+pub mod floor;
 
 /// Physics collision layers. Enemies only interact with the player/environment,
 /// never with each other — eliminating O(N²) enemy-enemy narrow phase checks.
@@ -16,72 +18,43 @@ pub enum GameLayer {
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_plugins((PhysicsPlugins::default(), SkeinPlugin::default()))
-        .add_systems(OnEnter(Screen::Gameplay), setup_animus_scene);
+    app.add_plugins((
+        PhysicsPlugins::default(),
+        SkeinPlugin::default(),
+        floor::plugin,
+    ))
+    .add_systems(OnEnter(Screen::Gameplay), setup_arena);
 }
 
-/// Dark animus scene — near-black floor with faintly glowing grid lines
-fn setup_animus_scene(
+fn setup_arena(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut grids: ResMut<Assets<GizmoAsset>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    floor: Res<floor::Floor>,
 ) {
-    // Large floor plane
-    let floor_size = 500.0;
-    let floor_mesh = meshes.add(Plane3d::default().mesh().size(floor_size, floor_size));
-
-    let floor_material = materials.add(StandardMaterial {
-        base_color: colors::NEUTRAL920,
-        perceptual_roughness: 0.9,
-        metallic: 0.0,
-        reflectance: 0.05,
-        ..default()
-    });
-
-    // Spawn floor with collision
     commands.spawn((
         DespawnOnExit(InRun),
-        Name::new("AnimusFloor"),
-        Mesh3d(floor_mesh),
-        MeshMaterial3d(floor_material),
-        Transform::from_translation(Vec3::ZERO),
+        Name::new("ArenaFloor"),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(500.0, 500.0))),
+        MeshMaterial3d(floor.material.clone()),
+        Transform::default(),
         Collider::half_space(Vec3::Y),
         RigidBody::Static,
         CollisionLayers::new(GameLayer::Environment, LayerMask::ALL),
     ));
 
-    let mut grid = GizmoAsset::new();
-    grid.grid(
-        Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-        UVec2::splat(200),
-        Vec2::splat(2.0),
-        colors::NEUTRAL900,
-    );
-    commands.spawn((
-        DespawnOnExit(InRun),
-        Gizmo {
-            handle: grids.add(grid),
-            line_config: GizmoLineConfig {
-                width: 1.0,
-                ..default()
-            },
-            ..default()
-        },
-        Transform::from_xyz(0.0, 0.005, 0.0),
-    ));
-
+    // Low ambient light keeps the shapes. The two directional lights draw them.
     commands.insert_resource(GlobalAmbientLight {
-        color: Color::WHITE,
-        brightness: 1500.0,
-        ..Default::default()
+        color: Color::srgb(0.62, 0.70, 1.0),
+        brightness: 320.0,
+        ..default()
     });
 
     commands.spawn((
         DespawnOnExit(InRun),
+        Name::new("KeyLight"),
         DirectionalLight {
-            color: Color::WHITE,
-            illuminance: 4000.0,
+            color: Color::srgb(1.0, 0.95, 0.88),
+            illuminance: 6500.0,
             shadow_maps_enabled: true,
             ..default()
         },
@@ -91,6 +64,17 @@ fn setup_animus_scene(
             ..default()
         }
         .build(),
-        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.7, 0.3, 0.0)),
+        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.9, 0.5, 0.0)),
+    ));
+
+    commands.spawn((
+        DespawnOnExit(InRun),
+        Name::new("RimLight"),
+        DirectionalLight {
+            color: Color::srgb(0.45, 0.60, 1.0),
+            illuminance: 7000.0,
+            ..default()
+        },
+        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 2.7, -0.35, 0.0)),
     ));
 }
