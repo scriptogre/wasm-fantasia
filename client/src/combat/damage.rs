@@ -77,7 +77,7 @@ fn on_damage(
         target: event.target,
         damage: event.damage,
         is_crit: event.is_crit,
-        feedback: event.feedback.clone(),
+        feedback: event.feedback,
     });
 
     if died {

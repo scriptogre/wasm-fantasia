@@ -7,7 +7,7 @@ use bevy_hanabi::prelude::{
     SpawnerSettings,
 };
 use bevy_open_vat::material::VatStandardMaterial as VatMaterial;
-use game_core::weapons::Trail;
+use game_core::weapons::AttackVisual;
 
 use crate::combat::{AttackIntent, HitLanded, MeshHeight, VFX_ARC_DEGREES, VFX_RANGE};
 use crate::models::{InRun, Session};
@@ -217,17 +217,18 @@ fn on_attack_trail(
 
     let Ok((tf, attack)) = transforms.get(on.attacker) else { return };
     let swing = attack.get_attack();
-    let (mesh, material, tilt) = match swing.trail {
-        Trail::Ring => (&assets.ring, &assets.hook, 0.0),
-        Trail::Arc { tilt } => (&assets.mesh, &assets.material, tilt),
+    let (mesh, material, tilt) = match swing.presentation.visual {
+        AttackVisual::ShockwaveRing => (&assets.ring, &assets.hook, 0.0),
+        AttackVisual::Crescent { tilt } => (&assets.mesh, &assets.material, tilt),
     };
-    let end_scale = Vec3::new(swing.reach, 1.0, swing.reach);
+    let scale = swing.area.get_radius() / VFX_RANGE;
+    let end_scale = Vec3::new(scale, 1.0, scale);
     let start_scale = end_scale * Vec3::new(0.4, 1.0, 0.4);
     commands.spawn((
         DespawnOnExit(InRun),
         ArcSlash {
             timer: 0.0,
-            duration: swing.trail_duration,
+            duration: swing.presentation.visual_duration.as_secs_f32(),
             start_scale,
             end_scale,
         },

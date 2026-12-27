@@ -5,7 +5,7 @@ use crate::player::control::{GroundPoundImpact, GroundPoundState, InputBuffer};
 use avian3d::prelude::LinearVelocity;
 use bevy_enhanced_input::prelude::Fire;
 use bevy_tnua::prelude::TnuaController;
-use game_core::combat::{Attacker, HitFeedback, Strike, defaults};
+use game_core::combat::{Attacker, Strike, defaults};
 
 /// Visual constants for attack effects
 pub const VFX_RANGE: f32 = defaults::ATTACK_RANGE;
@@ -159,7 +159,7 @@ fn predict_attack(
             damage: hit.damage,
             force: hit.force,
             is_crit: hit.is_crit,
-            feedback: HitFeedback::standard(hit.heavy),
+            feedback: hit.feedback,
         });
     }
 }

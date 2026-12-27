@@ -283,12 +283,12 @@ mod tests {
 
     #[test]
     fn fastest_dash_still_reaches_the_furthest_target() {
-        use game_core::weapons::HIT_FRACTION;
-        use game_core::weapons;
         let fastest = 1.0 + game_core::fury::bonus_percent(i64::MAX) as f32 / 100.0;
-        let windup = weapons::get_attack(1).duration * HIT_FRACTION / fastest;
-        let reach = windup * LUNGE_SPEED + defaults::ATTACK_RANGE;
-        assert!(reach >= LUNGE_RANGE, "{reach}");
+        for attack in game_core::weapons::COMBO {
+            let windup = attack.timing.windup.as_secs_f32() / fastest;
+            let reach = windup * LUNGE_SPEED + attack.area.get_radius();
+            assert!(reach >= LUNGE_RANGE, "{}: {reach}", attack.name);
+        }
     }
 }
 

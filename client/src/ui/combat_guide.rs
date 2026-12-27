@@ -1,6 +1,6 @@
 use super::*;
 use game_core::{
-    combat::{SLAM_FURY, Targets, defaults},
+    combat::{AttackArea, SLAM_FURY, defaults},
     fury, weapons,
 };
 
@@ -24,7 +24,7 @@ impl Topic {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::Strike(a) if a.heavy => "impact",
+            Self::Strike(a) if a.hit.feedback.heavy => "impact",
             Self::Strike(_) => "melee",
             Self::Slam => "slam",
             Self::Crit => "crit",
@@ -35,13 +35,13 @@ impl Topic {
     fn describe(self) -> String {
         match self {
             Self::Strike(a) => {
-                let area = match a.targets {
-                    Targets::Arc => "in front of you",
-                    Targets::Nearby => "around you",
+                let area = match a.area {
+                    AttackArea::Arc { .. } => "in front of you",
+                    AttackArea::Circle { .. } => "around you",
                 };
                 format!(
                     "Hit enemies {area} for {}× damage and {}× knockback.",
-                    a.damage, a.knockback
+                    a.hit.damage_multiplier, a.hit.knockback.strength_multiplier
                 )
             }
             Self::Slam => format!(

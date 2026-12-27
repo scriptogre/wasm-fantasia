@@ -255,7 +255,7 @@ pub mod effect_types {
 }
 
 /// Per-action feedback configuration, computed by rules.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HitFeedback {
     pub heavy: bool,
     pub hit_stop_duration: f32,
@@ -268,7 +268,7 @@ pub struct HitFeedback {
 
 impl HitFeedback {
     /// Standard melee hit feedback values.
-    pub fn standard(heavy: bool) -> Self {
+    pub const fn standard(heavy: bool) -> Self {
         Self {
             heavy,
             hit_stop_duration: if heavy { 0.09 } else { 0.045 },
@@ -281,36 +281,81 @@ impl HitFeedback {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Targets {
-    Arc,
-    Nearby,
+/// Radius in meters. Arc angles are measured in degrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AttackArea {
+    Arc { radius: f32, angle: f32 },
+    Circle { radius: f32 },
 }
 
-impl Targets {
-    pub fn contains(self, offset: Vec2, forward: Vec2, range: f32, arc: f32) -> bool {
+impl AttackArea {
+    pub fn get_radius(self) -> f32 {
+        match self {
+            Self::Arc { radius, .. } | Self::Circle { radius } => radius,
+        }
+    }
+
+    pub fn get_angle(self) -> f32 {
+        match self {
+            Self::Arc { angle, .. } => angle,
+            Self::Circle { .. } => 360.0,
+        }
+    }
+
+    /// The fighter's range and arc stats scale the weapon's base dimensions.
+    pub fn scale_by_stats(self, range: f32, arc: f32) -> Self {
+        let radius = self.get_radius() * (range / defaults::ATTACK_RANGE);
+        match self {
+            Self::Arc { angle, .. } => Self::Arc {
+                radius,
+                angle: angle * (arc / defaults::ATTACK_ARC),
+            },
+            Self::Circle { .. } => Self::Circle { radius },
+        }
+    }
+
+    pub fn contains(self, offset: Vec2, forward: Vec2) -> bool {
         let distance_sq = offset.length_squared();
-        distance_sq <= range * range
-            && (self == Self::Nearby
-                || distance_sq <= 0.0001
-                || forward.dot(offset.normalize()) >= (arc.to_radians() / 2.0).cos())
+        distance_sq <= self.get_radius().powi(2)
+            && match self {
+                Self::Circle { .. } => true,
+                Self::Arc { angle, .. } => {
+                    distance_sq <= 0.0001
+                        || forward.dot(offset.normalize()) >= (angle.to_radians() / 2.0).cos()
+                }
+            }
     }
 }
 
+/// What to apply to each target in the attack area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub damage_multiplier: f32,
+    pub knockback: Knockback,
+    pub feedback: HitFeedback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Knockback {
+    pub direction: KnockbackDirection,
+    pub strength_multiplier: f32,
+    pub lift_speed: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
+pub enum KnockbackDirection {
     Outward,
     Forward,
 }
 
-impl Direction {
-    pub fn knockback(self, offset: Vec2, forward: Vec2, strength: f32, lift: f32) -> Vec3 {
-        let direction = match self {
-            Self::Outward => offset.normalize_or(forward),
-            Self::Forward => forward,
+impl Knockback {
+    pub fn apply(self, offset: Vec2, forward: Vec2, strength: f32) -> Vec3 {
+        let direction = match self.direction {
+            KnockbackDirection::Outward => offset.normalize_or(forward),
+            KnockbackDirection::Forward => forward,
         };
-        let push = direction * strength;
-        glam::Vec3::new(push.x, lift, push.y)
+        let push = direction * (strength * self.strength_multiplier);
+        Vec3::new(push.x, self.lift_speed, push.y)
     }
 }
 
@@ -332,44 +377,42 @@ pub struct Attacker {
     pub crit_multiplier: f32,
 }
 
-pub struct Hit {
+/// One target's result after stats, critical hits and remaining health.
+pub struct ResolvedHit {
     pub damage: f32,
     pub force: Vec3,
     pub is_crit: bool,
-    pub heavy: bool,
+    pub feedback: HitFeedback,
 }
 
-/// Absolute values after applying the attacker's stats.
 struct Impact {
-    targets: Targets,
-    direction: Direction,
-    range: f32,
-    damage: f32,
-    knockback: f32,
-    launch: f32,
-    heavy: bool,
+    area: AttackArea,
+    hit: Hit,
+    base_knockback: f32,
 }
 
 impl Attacker {
     fn compute_impact(&self, strike: Strike, charged: bool) -> Impact {
-        let slam = |radius: f32, power, launch| Impact {
-            targets: Targets::Nearby,
-            direction: Direction::Outward,
-            range: radius.min(if charged { ground_pound::RADIUS } else { 3.6 }),
-            damage: self.damage * power * if charged { 2.0 } else { 1.0 },
-            knockback: ground_pound::KNOCKBACK,
-            launch,
-            heavy: true,
+        let slam = |radius: f32, power, lift_speed| Impact {
+            area: AttackArea::Circle {
+                radius: radius.min(if charged { ground_pound::RADIUS } else { 3.6 }),
+            },
+            hit: Hit {
+                damage_multiplier: power * if charged { 2.0 } else { 1.0 },
+                knockback: Knockback {
+                    direction: KnockbackDirection::Outward,
+                    strength_multiplier: 1.0,
+                    lift_speed,
+                },
+                feedback: HitFeedback::standard(true),
+            },
+            base_knockback: ground_pound::KNOCKBACK,
         };
         match strike {
             Strike::Weapon(attack) => Impact {
-                targets: attack.targets,
-                direction: attack.direction,
-                range: self.range * attack.reach,
-                damage: self.damage * attack.damage,
-                knockback: self.knockback * attack.knockback,
-                launch: attack.launch,
-                heavy: attack.heavy,
+                area: attack.area.scale_by_stats(self.range, self.arc),
+                hit: attack.hit,
+                base_knockback: self.knockback,
             },
             Strike::Slam => slam(
                 ground_pound::RADIUS,
@@ -389,35 +432,38 @@ impl Attacker {
         strike: Strike,
         fury: &mut Fury,
         targets: impl Iterator<Item = (T, Vec3, f32)>,
-    ) -> Vec<(T, Hit)> {
+    ) -> Vec<(T, ResolvedHit)> {
         let charged = fury.stacks >= SLAM_FURY && !matches!(strike, Strike::Weapon(_));
         let impact = self.compute_impact(strike, charged);
         let is_crit = crate::rng::roll_attack(self.sequence) < self.crit_chance;
         let multiplier = if is_crit { self.crit_multiplier } else { 1.0 };
+        let damage = self.damage * impact.hit.damage_multiplier * multiplier;
+        let strength = impact.base_knockback * multiplier;
+        let feedback = if is_crit && !impact.hit.feedback.heavy {
+            HitFeedback::standard(true)
+        } else {
+            impact.hit.feedback
+        };
         let mut hits = Vec::new();
         for (target, position, health) in targets {
             let delta = position - self.origin;
             if !delta.is_finite()
                 || health <= 0.0
                 || delta.y.abs() > defaults::ATTACK_VERTICAL_REACH
-                || !impact
-                    .targets
-                    .contains(delta.xz(), self.forward, impact.range, self.arc)
+                || !impact.area.contains(delta.xz(), self.forward)
             {
                 continue;
             }
             hits.push((
                 target,
-                Hit {
-                    damage: (impact.damage * multiplier).min(health).max(0.0),
-                    force: impact.direction.knockback(
-                        delta.xz(),
-                        self.forward,
-                        impact.knockback * multiplier,
-                        impact.launch,
-                    ),
+                ResolvedHit {
+                    damage: damage.min(health).max(0.0),
+                    force: impact
+                        .hit
+                        .knockback
+                        .apply(delta.xz(), self.forward, strength),
                     is_crit,
-                    heavy: impact.heavy || is_crit,
+                    feedback,
                 },
             ));
             *fury = fury::on_hit(fury.stacks, is_crit);
@@ -452,6 +498,26 @@ mod tests {
             crit_chance: 0.0,
             crit_multiplier: 2.5,
         }
+    }
+
+    #[test]
+    fn scale_weapon_dimensions_with_fighter_bonuses() {
+        let arc = AttackArea::Arc {
+            radius: 3.0,
+            angle: 90.0,
+        };
+        assert_eq!(
+            arc.scale_by_stats(6.0, 240.0),
+            AttackArea::Arc {
+                radius: 4.5,
+                angle: 120.0
+            }
+        );
+        let circle = AttackArea::Circle { radius: 5.0 };
+        assert_eq!(
+            circle.scale_by_stats(6.0, 240.0),
+            AttackArea::Circle { radius: 7.5 }
+        );
     }
 
     #[test]

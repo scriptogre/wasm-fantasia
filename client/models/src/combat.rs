@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use game_core::weapons::{self, Attack, HIT_FRACTION};
+use game_core::weapons::{self, Attack};
 
 pub fn plugin(app: &mut App) {
     app.register_type::<Health>()
@@ -56,41 +56,35 @@ impl AttackState {
     }
 
     pub fn get_animation(&self) -> crate::Animation {
-        self.get_attack().animation.into()
+        self.get_attack().presentation.animation.into()
     }
 
     pub fn get_duration(&self) -> f32 {
-        self.get_attack().duration
+        self.get_attack().timing.get_duration().as_secs_f32()
     }
 
     pub fn is_attacking(&self) -> bool {
         self.remaining > 0.0
     }
 
-    pub fn progress(&self) -> f32 {
-        if self.is_attacking() {
-            1.0 - self.remaining / self.get_duration()
-        } else {
-            0.0
-        }
-    }
-
     pub fn in_windup(&self) -> bool {
-        self.is_attacking() && self.progress() < HIT_FRACTION
+        self.time_to_hit() > 0.0
     }
 
-    /// Swing time left before the hit lands.
+    /// The remaining time includes recovery, even before contact.
     pub fn time_to_hit(&self) -> f32 {
-        (self.remaining - self.get_duration() * (1.0 - HIT_FRACTION)).max(0.0)
+        (self.remaining - self.get_attack().timing.recovery.as_secs_f32()).max(0.0)
     }
 
-    /// Align clip contact with the hit, then play the recovery.
-    pub fn clip_rate(&self) -> f32 {
-        let contact = self.get_attack().clip_contact;
+    /// Fit each part of the animation clip to its combat duration.
+    pub fn clip_rate(&self, clip_duration: f32) -> f32 {
+        let attack = self.get_attack();
+        let contact = attack.presentation.clip_contact;
+        let timing = attack.timing;
         if self.in_windup() {
-            contact / HIT_FRACTION
+            contact * clip_duration / timing.windup.as_secs_f32()
         } else {
-            (1.0 - contact) / (1.0 - HIT_FRACTION)
+            (1.0 - contact) * clip_duration / timing.recovery.as_secs_f32()
         }
     }
 
@@ -118,9 +112,13 @@ mod tests {
             let mut state = AttackState::default();
             for (hit, duration) in [(0.133, 0.38), (0.133, 0.38), (0.175, 0.50)] {
                 state.start_attack(None);
+                let contact = state.get_attack().presentation.clip_contact;
+                assert!((state.clip_rate(1.0) * hit - contact).abs() < 0.0001);
                 let before_contact = hit / speed - 0.001;
                 assert!(!state.advance(before_contact, speed));
                 assert!(state.advance(0.002, speed));
+                let recovery = state.clip_rate(1.0) * (duration - hit);
+                assert!((recovery - (1.0 - contact)).abs() < 0.0001);
                 assert!(!state.advance((duration - hit) / speed - 0.002, speed));
                 assert!(state.is_attacking());
                 assert!(!state.advance(0.002, speed));
