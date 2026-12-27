@@ -33,8 +33,7 @@ fn ease_camera_follow(
     camera.translation += *eased - player.translation;
 }
 
-/// Degrees the lens tightens while a heavy strike coils, and kicks out on impact.
-const COIL_ZOOM: f32 = 7.0;
+/// Degrees the camera field of view expands at full impact.
 const IMPACT_KICK: f32 = 9.0;
 
 fn dynamic_fov(
@@ -53,16 +52,17 @@ fn dynamic_fov(
     let Projection::Perspective(perspective) = &mut *projection else {
         return;
     };
-    let coiling = attack.in_windup() && attack.get_attack().feedback.heavy;
-    let (coil, kick) = if session.screen_shake {
-        (
-            if coiling { COIL_ZOOM } else { 0.0 },
-            IMPACT_KICK * shake.energy(),
-        )
+    let zoom = if session.screen_shake && attack.in_windup() {
+        attack.get_attack().presentation.windup_zoom
     } else {
-        (0.0, 0.0)
+        0.0
     };
-    let target = settings.fov + if sprinting { 5.0 } else { 0.0 } - coil;
+    let kick = if session.screen_shake {
+        IMPACT_KICK * shake.energy()
+    } else {
+        0.0
+    };
+    let target = settings.fov + if sprinting { 5.0 } else { 0.0 } - zoom;
     let fov = eased.get_or_insert(target);
     *fov += (target - *fov) * (1.0 - (-10.0 * time.delta_secs()).exp());
     perspective.fov = (*fov + kick).to_radians();

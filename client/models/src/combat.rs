@@ -51,83 +51,77 @@ pub struct AttackState {
 }
 
 impl AttackState {
+    pub fn get_step(&self) -> weapons::ComboStep {
+        weapons::get_step(self.attack_count)
+    }
+
     pub fn get_attack(&self) -> Attack {
-        weapons::get_attack(self.attack_count)
+        self.get_step().attack
     }
 
     pub fn get_animation(&self) -> crate::Animation {
-        self.get_attack().animation.into()
+        self.get_attack().presentation.animation.into()
     }
 
     pub fn get_duration(&self) -> f32 {
-        self.get_attack().duration
+        self.get_attack().timing.get_duration().as_secs_f32()
     }
 
     pub fn is_attacking(&self) -> bool {
         self.remaining > 0.0
     }
 
-    pub fn progress(&self) -> f32 {
-        if self.is_attacking() {
-            1.0 - self.remaining / self.get_duration()
+    pub fn in_windup(&self) -> bool {
+        self.time_to_hit() > 0.0
+    }
+
+    /// The remaining time includes recovery, even before contact.
+    pub fn time_to_hit(&self) -> f32 {
+        (self.remaining - self.get_attack().timing.recovery.as_secs_f32()).max(0.0)
+    }
+
+    /// Fit each part of the animation clip to its combat duration.
+    pub fn clip_rate(&self, clip_duration: f32) -> f32 {
+        let attack = self.get_attack();
+        let contact = attack.presentation.clip_contact;
+        let timing = attack.timing;
+        if self.in_windup() {
+            contact * clip_duration / timing.windup.as_secs_f32()
+        } else {
+            (1.0 - contact) * clip_duration / timing.recovery.as_secs_f32()
+        }
+    }
+
+    fn windup_progress(&self) -> f32 {
+        if self.in_windup() {
+            (1.0 - self.time_to_hit() / self.get_attack().timing.windup.as_secs_f32()).max(0.0)
         } else {
             0.0
         }
     }
 
-    pub fn in_windup(&self) -> bool {
-        self.is_attacking() && self.progress() < self.get_attack().windup
-    }
-
-    /// Swing time left before the hit lands.
-    pub fn time_to_hit(&self) -> f32 {
-        (self.remaining - self.get_duration() * (1.0 - self.get_attack().windup)).max(0.0)
-    }
-
-    /// Align clip contact with the hit, then play the recovery.
-    pub fn clip_rate(&self) -> f32 {
-        let Attack {
-            clip_contact,
-            windup,
-            ..
-        } = self.get_attack();
-        if self.in_windup() {
-            clip_contact / windup
-        } else {
-            (1.0 - clip_contact) / (1.0 - windup)
-        }
-    }
-
     /// Body turn in radians. It speeds up and completes as the hit lands.
     pub fn spin_angle(&self) -> f32 {
-        if !self.in_windup() {
-            return 0.0;
-        }
-        let Attack { motion, windup, .. } = self.get_attack();
-        motion.spin * std::f32::consts::TAU * (self.progress() / windup).powi(2)
+        let motion = self.get_attack().presentation.motion;
+        motion.spin * std::f32::consts::TAU * self.windup_progress().powi(2)
     }
 
-    /// How far the body has thrown itself into the blow. It snaps to 1 on
-    /// contact and eases back to 0 during the recovery.
+    /// The body snaps forward on contact and eases back during recovery.
     pub fn thrust(&self) -> f32 {
         if !self.is_attacking() {
             return 0.0;
         }
-        let windup = self.get_attack().windup;
         if self.in_windup() {
-            (self.progress() / windup).powi(4)
+            self.windup_progress().powi(4)
         } else {
-            ((1.0 - self.progress()) / (1.0 - windup)).powi(2)
+            (self.remaining / self.get_attack().timing.recovery.as_secs_f32()).powi(2)
         }
     }
 
     /// Metres above the ground. The body lands as the hit does.
     pub fn hop_height(&self) -> f32 {
-        if !self.in_windup() {
-            return 0.0;
-        }
-        let Attack { motion, windup, .. } = self.get_attack();
-        motion.hop * (self.progress() / windup * std::f32::consts::PI).sin()
+        let motion = self.get_attack().presentation.motion;
+        motion.hop * (self.windup_progress() * std::f32::consts::PI).sin()
     }
 
     pub fn start_attack(&mut self, target: Option<Entity>) {
@@ -152,15 +146,15 @@ mod tests {
     fn hit_and_recovery_follow_swing_speed() {
         for speed in [1.0, 2.44] {
             let mut state = AttackState::default();
-            for _ in weapons::COMBO {
+            for (hit, duration) in [(0.1224, 0.36), (0.144, 0.40), (0.276, 0.60)] {
                 state.start_attack(None);
-                let Attack {
-                    duration, windup, ..
-                } = state.get_attack();
-                let hit = duration * windup;
+                let contact = state.get_attack().presentation.clip_contact;
+                assert!((state.clip_rate(1.0) * hit - contact).abs() < 0.0001);
                 let before_contact = hit / speed - 0.001;
                 assert!(!state.advance(before_contact, speed));
                 assert!(state.advance(0.002, speed));
+                let recovery = state.clip_rate(1.0) * (duration - hit);
+                assert!((recovery - (1.0 - contact)).abs() < 0.0001);
                 assert!(!state.advance((duration - hit) / speed - 0.002, speed));
                 assert!(state.is_attacking());
                 assert!(!state.advance(0.002, speed));
@@ -337,7 +331,7 @@ pub struct DamageDealt {
     pub force: Vec3,
     pub is_crit: bool,
     pub feedback: HitFeedback,
-    /// Seconds until the blow arrives. See [`game_core::combat::Hit::delay`].
+    /// Seconds until the blow arrives. See [`game_core::combat::ResolvedHit::delay`].
     pub delay: f32,
 }
 

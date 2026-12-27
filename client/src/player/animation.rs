@@ -50,7 +50,7 @@ pub fn pose_model(
 ) {
     for (player, mut transform) in &mut models {
         if let Ok(attack) = players.get(player.parent()) {
-            let motion = attack.get_attack().motion;
+            let motion = attack.get_attack().presentation.motion;
             let thrust = attack.thrust();
             transform.translation =
                 MODEL_OFFSET + Vec3::new(0.0, attack.hop_height(), -DRIVE * thrust);
@@ -262,8 +262,7 @@ pub fn animating(
                         _ => None,
                     })
                     .unwrap_or(attack.get_duration());
-                let speed =
-                    duration / attack.get_duration() * speed_mult * attack.clip_rate();
+                let speed = attack.clip_rate(duration) * speed_mult;
                 if attack.attack_count != attack_anim.last_attack_count {
                     attack_anim.last_attack_count = attack.attack_count;
                     transitions

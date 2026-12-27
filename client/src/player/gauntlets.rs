@@ -126,7 +126,7 @@ fn swell_fists(fighters: Query<&AttackState>, mut gauntlets: Query<(&Gauntlet, &
         let Ok(state) = fighters.get(gauntlet.owner) else {
             continue;
         };
-        let leads = (state.get_attack().motion.twist < 0.0) == gauntlet.is_left;
+        let leads = (state.get_attack().presentation.motion.twist < 0.0) == gauntlet.is_left;
         let size = 1.0 + if leads { SWELL * state.thrust() } else { 0.0 };
         if transform.scale.x != size {
             transform.scale = Vec3::splat(size);

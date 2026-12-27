@@ -105,7 +105,7 @@ fn on_attack_hit(
 ) {
     if let Ok(player) = players.get_mut(trigger.attacker) {
         let origin = player.1.translation;
-        let strike = Strike::Weapon(player.3.get_attack());
+        let strike = Strike::Weapon(player.3.get_step());
         predict_attack(player, origin, strike, &enemies, &mut commands);
     }
 }
@@ -258,32 +258,30 @@ mod tests {
         ));
 
         let knockback = defaults::KNOCKBACK;
-        for power in [1.0, 2.5] {
+        for (damage, lift, power) in [(20.0, 3.0, 1.0), (25.0, 8.0, 2.5)] {
             let mut state = world.get_mut::<AttackState>(attacker).unwrap();
             state.start_attack(None);
-            let swing = state.get_attack();
             world.trigger(AttackIntent { attacker });
             world.flush();
             let hits = std::mem::take(&mut world.resource_mut::<Hits>().0);
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].target, front);
-            assert_eq!(hits[0].damage, 25.0 * swing.damage * power);
-            let push = knockback * swing.knockback * power;
-            assert_eq!(hits[0].force, Vec3::new(0.0, swing.launch, -push));
+            assert_eq!(hits[0].damage, damage * power);
+            let push = knockback * power * 0.35;
+            assert_eq!(hits[0].force, Vec3::new(0.0, lift, -push));
         }
 
         let mut state = world.get_mut::<AttackState>(attacker).unwrap();
         state.start_attack(None);
-        let finisher = state.get_attack();
         world.trigger(AttackIntent { attacker });
         world.flush();
         let hits = std::mem::take(&mut world.resource_mut::<Hits>().0);
         assert_eq!(hits.len(), 2);
         let hit = |id| hits.iter().find(|h| h.target == id).unwrap();
-        assert_eq!(hit(front).damage, 25.0 * finisher.damage);
+        assert_eq!(hit(front).damage, 25.0 * 2.4);
         assert_eq!(hit(back).damage, 30.0);
-        let push = knockback * finisher.knockback;
-        assert_eq!(hit(back).force, Vec3::new(0.0, finisher.launch, push));
+        let push = knockback * 2.6;
+        assert_eq!(hit(back).force, Vec3::new(0.0, 6.0, push));
         assert_eq!(world.get::<Stats>(attacker).unwrap().fury.stacks, 6);
 
         world

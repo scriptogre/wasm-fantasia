@@ -95,7 +95,7 @@ fn whoosh_on_swing(
     else {
         return;
     };
-    let pitch = f64::from(state.get_attack().feedback.pitch);
+    let pitch = f64::from(state.get_attack().presentation.whoosh_pitch);
     commands.spawn((
         SamplePlayer::new(sounds.whoosh.clone()).with_volume(Volume::Linear(volume * 0.9)),
         RandomPitch(pitch * 0.92..pitch * 1.08),

@@ -1,12 +1,12 @@
 use super::*;
 use game_core::{
-    combat::{SLAM_FURY, Targets, defaults},
+    combat::{AttackArea, SLAM_FURY, defaults},
     fury, weapons,
 };
 
 #[derive(Clone, Copy, PartialEq)]
 enum Topic {
-    Strike(weapons::Attack),
+    Strike(weapons::ComboStep),
     Slam,
     Crit,
     Fury,
@@ -15,7 +15,7 @@ enum Topic {
 impl Topic {
     fn title(self) -> &'static str {
         match self {
-            Self::Strike(a) => a.name,
+            Self::Strike(step) => step.attack.name,
             Self::Slam => "Slam",
             Self::Crit => "Critical hit",
             Self::Fury => "Fury",
@@ -24,7 +24,7 @@ impl Topic {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::Strike(a) if a.feedback.heavy => "impact",
+            Self::Strike(step) if step.attack.hit.feedback.heavy => "impact",
             Self::Strike(_) => "melee",
             Self::Slam => "slam",
             Self::Crit => "crit",
@@ -34,20 +34,21 @@ impl Topic {
 
     fn describe(self) -> String {
         match self {
-            Self::Strike(a) => {
-                let area = match a.targets {
-                    Targets::Arc => "in front of you",
-                    Targets::Nearby => "around you",
+            Self::Strike(step) => {
+                let a = step.attack;
+                let area = match a.area {
+                    AttackArea::Arc { .. } => "in front of you",
+                    AttackArea::Circle { .. } => "around you",
                 };
-                let crash = a.crash.map_or(String::new(), |crash| {
+                let crash = step.collision.map_or(String::new(), |collision| {
                     format!(
                         " Launched enemies crash into the next rows for {}× damage.",
-                        crash.damage
+                        collision.hit.damage_multiplier
                     )
                 });
                 format!(
                     "Hit enemies {area} for {}× damage and {}× knockback.{crash}",
-                    a.damage, a.knockback
+                    a.hit.damage_multiplier, a.hit.knockback.strength_multiplier
                 )
             }
             Self::Slam => format!(

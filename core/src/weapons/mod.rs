@@ -1,36 +1,48 @@
-use crate::combat::{Crash, Direction, HitFeedback, Targets};
+use crate::combat::{AttackArea, Collision, Hit};
+use std::time::Duration;
 
 mod fists;
 
-pub use fists::{COMBO, IMPACT_SOUND, LUNGE_RANGE, LUNGE_SPEED, LUNGE_STOP, NAME, get_attack};
+pub use fists::{COMBO, IMPACT_SOUND, LUNGE_RANGE, LUNGE_SPEED, LUNGE_STOP, NAME, get_step};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attack {
     pub name: &'static str,
-    /// Multipliers on the attacker's base stats.
-    pub damage: f32,
-    pub knockback: f32,
-    pub targets: Targets,
-    pub direction: Direction,
+    pub area: AttackArea,
+    pub timing: AttackTiming,
+    pub presentation: AttackPresentation,
+    pub hit: Hit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttackTiming {
+    pub windup: Duration,
+    pub recovery: Duration,
+}
+
+impl AttackTiming {
+    pub fn get_duration(self) -> Duration {
+        self.windup + self.recovery
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AttackPresentation {
     pub animation: AttackAnimation,
-    pub motion: Motion,
-    pub trail: Trail,
-    pub trail_duration: f32,
-    pub duration: f32,
-    /// Fraction of the duration before the hit lands.
-    pub windup: f32,
-    /// Fraction of the animation clip where contact occurs.
+    /// Contact point in the source animation, from 0 to 1.
     pub clip_contact: f32,
-    pub reach: f32,
-    pub launch: f32,
-    /// Launched enemies hit whoever stands behind them.
-    pub crash: Option<Crash>,
-    pub feedback: HitFeedback,
+    pub visual: AttackVisual,
+    pub visual_duration: Duration,
+    pub motion: AttackMotion,
+    /// Degrees removed from the camera field of view before contact.
+    pub windup_zoom: f32,
+    pub whoosh_pitch: f32,
+    pub ripple_strength: f32,
 }
 
 /// How the body moves through a strike, on top of its animation clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Motion {
+pub struct AttackMotion {
     /// Full turns during the windup. Negative turns the other way.
     pub spin: f32,
     /// Radians the shoulders turn into the blow. Negative leads with the left fist.
@@ -42,11 +54,17 @@ pub struct Motion {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Trail {
+pub struct ComboStep {
+    pub attack: Attack,
+    pub collision: Option<Collision>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AttackVisual {
     /// A crescent. `side` is -1 to sweep from the left, or 1 from the right.
-    Arc { tilt: f32, side: f32 },
+    Crescent { tilt: f32, side: f32 },
     /// A blast in every direction.
-    Ring,
+    ShockwaveRing,
 }
 
 /// Multiplayer clip IDs. Zero means no attack.
@@ -63,3 +81,14 @@ pub enum AttackAnimation {
 // TODO: Make Domino a choice. Today only the Fists finisher passes its launch on.
 // TODO: Rebound sends the first enemy back to the attacker.
 // TODO: Try all eight combos: (Fists or Spear) + (Pull or Dash) + (Domino or Rebound).
+
+#[test]
+fn extend_windup_without_shortening_recovery() {
+    let mut timing = AttackTiming {
+        windup: Duration::from_millis(100),
+        recovery: Duration::from_millis(200),
+    };
+    timing.windup += Duration::from_millis(150);
+    assert_eq!(timing.get_duration(), Duration::from_millis(450));
+    assert_eq!(timing.recovery, Duration::from_millis(200));
+}

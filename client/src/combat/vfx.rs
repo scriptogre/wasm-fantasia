@@ -1,8 +1,8 @@
 //! Picks a glow for every combat moment. `rendering::glow` draws and ages them.
 
 use bevy::prelude::*;
-use game_core::combat::{Targets, defaults, ground_pound};
-use game_core::weapons::Trail;
+use game_core::combat::ground_pound;
+use game_core::weapons::AttackVisual;
 use rand::Rng;
 
 use crate::combat::{AttackIntent, AttackState, HitLanded, Shattered, SwingStarted};
@@ -40,13 +40,13 @@ fn gather_force(
         return;
     };
     let attack = state.get_attack();
-    if attack.trail != Trail::Ring {
+    if attack.presentation.visual != AttackVisual::ShockwaveRing {
         return;
     }
     let windup = state.time_to_hit() / stats.get(&Stat::AttackSpeed).max(0.1);
     commands.spawn(looks.ring.grow(
         windup,
-        Vec3::splat(defaults::ATTACK_RANGE * attack.reach),
+        Vec3::splat(attack.area.get_radius()),
         Vec3::splat(0.4),
         Transform::from_translation(body.translation + FEET),
     ));
@@ -62,11 +62,11 @@ fn draw_strike(
         return;
     };
     let attack = state.get_attack();
-    let range = defaults::ATTACK_RANGE * attack.reach;
-    let duration = attack.trail_duration;
+    let range = attack.area.get_radius();
+    let duration = attack.presentation.visual_duration.as_secs_f32();
     let ground = body.translation + FEET;
-    match attack.trail {
-        Trail::Arc { tilt, side } => {
+    match attack.presentation.visual {
+        AttackVisual::Crescent { tilt, side } => {
             // Mirror the crescent, so each fist sweeps from its own side.
             let size = Vec3::new(-side, 1.0, 1.0) * range;
             let place = Transform::from_translation(body.translation + Vec3::Y * 0.2)
@@ -83,13 +83,13 @@ fn draw_strike(
                 place,
             ));
         }
-        Trail::Ring => {
+        AttackVisual::ShockwaveRing => {
             blast_ground(&looks, &mut commands, ground, range, duration);
         }
     }
     commands.trigger(Ripple {
         center: ground,
-        strength: attack.feedback.shake_intensity,
+        strength: attack.presentation.ripple_strength,
     });
 }
 
@@ -220,11 +220,8 @@ fn draw_debug_hitbox(
             continue;
         }
         let attack = state.get_attack();
-        let radius = defaults::ATTACK_RANGE * attack.reach;
-        let degrees: f32 = match attack.targets {
-            Targets::Arc => defaults::ATTACK_ARC,
-            Targets::Nearby => 360.0,
-        };
+        let radius = attack.area.get_radius();
+        let degrees = attack.area.get_angle();
         let outline = (0..=48).map(|step| {
             let angle = degrees.to_radians() * (step as f32 / 48.0 - 0.5);
             body.transform_point(Vec3::new(angle.sin(), 0.0, -angle.cos()) * radius)
