@@ -2,15 +2,21 @@ use crate::combat::{Direction, Targets};
 
 mod fists;
 
-pub use fists::get_attack;
+pub use fists::{
+    COMBO, HIT_FRACTION, IMPACT_SOUND, LUNGE_RANGE, LUNGE_SPEED, LUNGE_STOP, NAME, get_attack,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attack {
-    pub ability: &'static str,
+    pub name: &'static str,
+    /// Multipliers on the attacker's base stats.
+    pub damage: f32,
+    pub knockback: f32,
     pub targets: Targets,
     pub direction: Direction,
     pub animation: AttackAnimation,
     pub trail: Trail,
+    pub trail_duration: f32,
     pub duration: f32,
     /// Fraction of the animation clip where contact occurs.
     pub clip_contact: f32,

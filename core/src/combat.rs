@@ -1,6 +1,8 @@
 //! Shared combat logic — constants, hit detection, timing, feedback.
 
-use crate::fury::Fury;
+use crate::fury::{self, Fury};
+use crate::weapons::Attack;
+use glam::{Vec2, Vec3, Vec3Swizzles};
 
 pub const KILL_GOAL: u32 = 40;
 pub const SLAM_FURY: i64 = 10;
@@ -24,11 +26,6 @@ pub mod defaults {
     pub const CRIT_MULTIPLIER: f32 = 2.5;
     pub const ATTACK_RANGE: f32 = 4.0;
     pub const ATTACK_ARC: f32 = 180.0;
-    /// A swing dashes to an enemy this close.
-    pub const LUNGE_RANGE: f32 = 6.0;
-    /// The dash ends this far from the enemy.
-    pub const LUNGE_STOP: f32 = 1.5;
-    pub const LUNGE_SPEED: f32 = 40.0;
     /// Max vertical distance between attacker and target for a hit to land.
     pub const ATTACK_VERTICAL_REACH: f32 = 2.0;
     /// Knockback velocity in m/s applied as an impulse. Crits multiply this by CritMultiplier.
@@ -257,9 +254,6 @@ pub mod effect_types {
     pub const STACKING_DAMAGE: u8 = 0;
 }
 
-/// Fraction of the attack at which the hit lands.
-pub const HIT_FRACTION: f32 = 0.35;
-
 /// Per-action feedback configuration, computed by rules.
 #[derive(Debug, Clone, Default)]
 pub struct HitFeedback {
@@ -294,20 +288,12 @@ pub enum Targets {
 }
 
 impl Targets {
-    /// Both hosts supply living enemies in reach. Rune applies damage to the selected group.
-    pub fn select(self, source: &mut crate::runtime::Combatant, enemies: &mut Vec<crate::runtime::Combatant>) {
-        use glam::Vec2;
-        let origin = Vec2::new(source.pos_x, source.pos_z);
-        let forward = Vec2::new(source.dir_x, source.dir_z).normalize_or_zero();
-        match self {
-            Self::Nearby => source.attack_arc = 360.0,
-            Self::Arc => {
-                let edge = (source.attack_arc.to_radians() / 2.0).cos();
-                enemies.retain(|t| {
-                    cone_hit_check(origin, forward, Vec2::new(t.pos_x, t.pos_z), source.attack_range, edge)
-                });
-            }
-        }
+    pub fn contains(self, offset: Vec2, forward: Vec2, range: f32, arc: f32) -> bool {
+        let distance_sq = offset.length_squared();
+        distance_sq <= range * range
+            && (self == Self::Nearby
+                || distance_sq <= 0.0001
+                || forward.dot(offset.normalize()) >= (arc.to_radians() / 2.0).cos())
     }
 }
 
@@ -318,7 +304,7 @@ pub enum Direction {
 }
 
 impl Direction {
-    pub fn knockback(self, offset: glam::Vec2, forward: glam::Vec2, strength: f32, lift: f32) -> glam::Vec3 {
+    pub fn knockback(self, offset: Vec2, forward: Vec2, strength: f32, lift: f32) -> Vec3 {
         let direction = match self {
             Self::Outward => offset.normalize_or(forward),
             Self::Forward => forward,
@@ -328,30 +314,119 @@ impl Direction {
     }
 }
 
-/// 2D cone check on XZ plane. Returns true if target is within range and arc.
-pub fn cone_hit_check(
-    origin: glam::Vec2,
-    forward: glam::Vec2,
-    target: glam::Vec2,
+pub enum Strike {
+    Weapon(Attack),
+    Slam,
+    Landing(f32),
+}
+
+pub struct Attacker {
+    pub origin: Vec3,
+    pub forward: Vec2,
+    pub sequence: u32,
+    pub damage: f32,
+    pub knockback: f32,
+    pub range: f32,
+    pub arc: f32,
+    pub crit_chance: f32,
+    pub crit_multiplier: f32,
+}
+
+pub struct Hit {
+    pub damage: f32,
+    pub force: Vec3,
+    pub is_crit: bool,
+    pub heavy: bool,
+}
+
+/// Absolute values after applying the attacker's stats.
+struct Impact {
+    targets: Targets,
+    direction: Direction,
     range: f32,
-    half_arc_cos: f32,
-) -> bool {
-    let delta = target - origin;
-    let dist = delta.length();
+    damage: f32,
+    knockback: f32,
+    launch: f32,
+    heavy: bool,
+}
 
-    if dist > range {
-        return false;
-    }
-
-    if dist > 0.01 {
-        let dir = delta / dist;
-        let dot = forward.dot(dir);
-        if dot < half_arc_cos {
-            return false;
+impl Attacker {
+    fn compute_impact(&self, strike: Strike, charged: bool) -> Impact {
+        let slam = |radius: f32, power, launch| Impact {
+            targets: Targets::Nearby,
+            direction: Direction::Outward,
+            range: radius.min(if charged { ground_pound::RADIUS } else { 3.6 }),
+            damage: self.damage * power * if charged { 2.0 } else { 1.0 },
+            knockback: ground_pound::KNOCKBACK,
+            launch,
+            heavy: true,
+        };
+        match strike {
+            Strike::Weapon(attack) => Impact {
+                targets: attack.targets,
+                direction: attack.direction,
+                range: self.range * attack.reach,
+                damage: self.damage * attack.damage,
+                knockback: self.knockback * attack.knockback,
+                launch: attack.launch,
+                heavy: attack.heavy,
+            },
+            Strike::Slam => slam(
+                ground_pound::RADIUS,
+                ground_pound::DAMAGE_MULTIPLIER,
+                ground_pound::LAUNCH,
+            ),
+            Strike::Landing(speed) => {
+                let (radius, _, launch) = landing_aoe::scaled_params(speed);
+                slam(radius, landing_aoe::DAMAGE_MULTIPLIER, launch)
+            }
         }
     }
 
-    true
+    /// Each host keeps its own target type: a Bevy entity or a database row.
+    pub fn resolve<T>(
+        &self,
+        strike: Strike,
+        fury: &mut Fury,
+        targets: impl Iterator<Item = (T, Vec3, f32)>,
+    ) -> Vec<(T, Hit)> {
+        let charged = fury.stacks >= SLAM_FURY && !matches!(strike, Strike::Weapon(_));
+        let impact = self.compute_impact(strike, charged);
+        let is_crit = crate::rng::roll_attack(self.sequence) < self.crit_chance;
+        let multiplier = if is_crit { self.crit_multiplier } else { 1.0 };
+        let mut hits = Vec::new();
+        for (target, position, health) in targets {
+            let delta = position - self.origin;
+            if !delta.is_finite()
+                || health <= 0.0
+                || delta.y.abs() > defaults::ATTACK_VERTICAL_REACH
+                || !impact
+                    .targets
+                    .contains(delta.xz(), self.forward, impact.range, self.arc)
+            {
+                continue;
+            }
+            hits.push((
+                target,
+                Hit {
+                    damage: (impact.damage * multiplier).min(health).max(0.0),
+                    force: impact.direction.knockback(
+                        delta.xz(),
+                        self.forward,
+                        impact.knockback * multiplier,
+                        impact.launch,
+                    ),
+                    is_crit,
+                    heavy: impact.heavy || is_crit,
+                },
+            ));
+            *fury = fury::on_hit(fury.stacks, is_crit);
+        }
+        if charged {
+            *fury = Fury::default();
+        }
+        hits
+    }
 }
 
 /// Check if enough time has passed since last attack (respecting attack speed).
@@ -364,6 +439,61 @@ pub fn can_attack(last_attack_micros: i64, now_micros: i64, attack_speed: f32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn make_attacker() -> Attacker {
+        Attacker {
+            origin: Vec3::ZERO,
+            forward: Vec2::NEG_Y,
+            sequence: 1,
+            damage: 25.0,
+            knockback: 6.0,
+            range: 4.0,
+            arc: 180.0,
+            crit_chance: 0.0,
+            crit_multiplier: 2.5,
+        }
+    }
+
+    #[test]
+    fn miss_keeps_fury_unless_the_slam_was_charged() {
+        let attacker = make_attacker();
+        let charged = fury::on_hit(SLAM_FURY - 1, false);
+        let mut fury = charged;
+        let outside = [((), Vec3::Z * 7.0, 100.0)];
+        let punch = Strike::Weapon(crate::weapons::get_attack(1));
+        assert!(
+            attacker
+                .resolve(punch, &mut fury, outside.into_iter())
+                .is_empty()
+        );
+        assert_eq!(fury, charged);
+        assert!(
+            attacker
+                .resolve(Strike::Slam, &mut fury, outside.into_iter())
+                .is_empty()
+        );
+        assert_eq!(fury, Fury::default());
+    }
+
+    #[test]
+    fn landing_caps_range_and_uses_one_crit_roll_for_the_group() {
+        let attacker = Attacker {
+            crit_chance: 1.0,
+            ..make_attacker()
+        };
+        let mut fury = Fury::default();
+        let targets = [
+            (1, Vec3::Z * 3.5, 800.0),
+            (2, Vec3::X, 100.0),
+            (3, Vec3::X * 4.0, 800.0),
+        ];
+        let hits = attacker.resolve(Strike::Landing(25.0), &mut fury, targets.into_iter());
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().all(|(_, hit)| hit.is_crit));
+        assert_eq!(hits[0].1.damage, 500.0);
+        assert_eq!(hits[1].1.damage, 100.0);
+        assert_eq!(fury.stacks, 6);
+    }
 
     #[test]
     fn stop_after_three_waves() {
@@ -410,6 +540,7 @@ mod tests {
 /// Ground pound AOE constants.
 pub mod ground_pound {
     pub const RADIUS: f32 = 6.0;
+    pub const DAMAGE_MULTIPLIER: f32 = 4.0;
     pub const KNOCKBACK: f32 = 20.0;
     pub const LAUNCH: f32 = 8.0;
     /// Minimum downward velocity to allow ground pound activation.

@@ -1,7 +1,7 @@
 use super::*;
 use crate::player::ControlScheme;
 use bevy_tnua::prelude::TnuaController;
-use game_core::combat::defaults::LUNGE_RANGE;
+use game_core::weapons::LUNGE_RANGE;
 
 /// Enemies this close stay targetable even when the stick points away.
 const TOUCHING_RANGE: f32 = 2.0;

@@ -22,7 +22,7 @@ mod modal;
 mod performance;
 mod prefabs;
 mod props;
-mod runes;
+mod combat_guide;
 mod server_status;
 mod widget;
 
@@ -37,7 +37,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins((
         bevy::input_focus::tab_navigation::TabNavigationPlugin,
         widget::plugin,
-        runes::plugin,
+        combat_guide::plugin,
         prefabs::plugin,
         interaction::plugin,
         modal::plugin,

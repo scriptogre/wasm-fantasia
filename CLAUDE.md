@@ -31,7 +31,6 @@ Vision and architecture live in `docs/design/`: [GAMEPLAY](docs/design/GAMEPLAY.
 This is a real-time game targeting 60fps with thousands of entities. **Every per-frame system has a performance cost.** When implementing new features:
 
 - Run `/performance` after adding systems, especially those touching many entities
-- Rune scripts are slower than direct Rust — avoid running scripts per-entity per-frame when possible. Prefer event-driven script execution (on hit, on spawn, on wave change) over polling
 - Batch operations: spawn with `spawn_batch`, process in bulk, avoid per-entity allocations
 - Shared material/mesh handles — never allocate per entity (see `/performance` GPU checklist)
 - Gate update systems with run conditions (`Changed<T>`, `on_event`, state checks) so they don't run when there's nothing to do

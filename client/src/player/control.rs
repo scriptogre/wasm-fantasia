@@ -1,4 +1,5 @@
 use super::*;
+use game_core::weapons::{LUNGE_SPEED, LUNGE_STOP};
 use crate::combat::{Enemy, LiveEnemy};
 
 pub const IDLE_TO_RUN_TRESHOLD: f32 = 0.01;
@@ -175,8 +176,8 @@ fn movement(
 
 /// Velocity that reaches striking distance as the hit lands.
 fn plan_dash(gap: Vec3, time_left: f32) -> Vec3 {
-    let distance = (gap.length() - defaults::LUNGE_STOP).max(0.0);
-    let speed = (distance / time_left.max(0.001)).min(defaults::LUNGE_SPEED);
+    let distance = (gap.length() - LUNGE_STOP).max(0.0);
+    let speed = (distance / time_left.max(0.001)).min(LUNGE_SPEED);
     gap.normalize_or_zero() * speed
 }
 
@@ -269,24 +270,25 @@ fn tick_ground_pound(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_core::weapons::LUNGE_RANGE;
 
     #[test]
     fn dash_arrives_with_the_hit() {
         let gap = Vec3::X * 4.5;
         let travelled = plan_dash(gap, 0.15) * 0.15;
-        assert!((gap.length() - travelled.length() - defaults::LUNGE_STOP).abs() < 0.001);
+        assert!((gap.length() - travelled.length() - LUNGE_STOP).abs() < 0.001);
         assert_eq!(plan_dash(Vec3::X, 0.15), Vec3::ZERO);
-        assert!(plan_dash(gap, 0.0).length() <= defaults::LUNGE_SPEED + 0.001);
+        assert!(plan_dash(gap, 0.0).length() <= LUNGE_SPEED + 0.001);
     }
 
     #[test]
     fn fastest_dash_still_reaches_the_furthest_target() {
-        use game_core::combat::HIT_FRACTION;
+        use game_core::weapons::HIT_FRACTION;
         use game_core::weapons;
         let fastest = 1.0 + game_core::fury::bonus_percent(i64::MAX) as f32 / 100.0;
         let windup = weapons::get_attack(1).duration * HIT_FRACTION / fastest;
-        let reach = windup * defaults::LUNGE_SPEED + defaults::ATTACK_RANGE;
-        assert!(reach >= defaults::LUNGE_RANGE, "{reach}");
+        let reach = windup * LUNGE_SPEED + defaults::ATTACK_RANGE;
+        assert!(reach >= LUNGE_RANGE, "{reach}");
     }
 }
 

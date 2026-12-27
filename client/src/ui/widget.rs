@@ -173,7 +173,7 @@ pub fn menu_bar(active: &'static str) -> impl Bundle {
                     .palette_set(PaletteSet::ghost()),
                 navigate_back
             ),
-            btn(tab("Runes").icon("runes"), open_runes),
+            btn(tab("Combat").icon("combat"), open_combat),
             btn(tab("Settings").icon("settings"), open_settings),
         ],
     )
@@ -187,14 +187,14 @@ pub fn navigate_back(on: On<Activate>, screen: Res<State<Screen>>, mut commands:
     }
 }
 
-fn open_runes(on: On<Activate>, screen: Res<State<Screen>>, mut commands: Commands) {
+fn open_combat(on: On<Activate>, screen: Res<State<Screen>>, mut commands: Commands) {
     if *screen.get() == Screen::Gameplay {
         commands.trigger(NewModal {
             entity: on.entity,
-            modal: Modal::Runes,
+            modal: Modal::Combat,
         });
     } else {
-        commands.trigger(GoTo(Screen::Runes));
+        commands.trigger(GoTo(Screen::Combat));
     }
 }
 

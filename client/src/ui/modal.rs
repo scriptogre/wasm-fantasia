@@ -24,8 +24,8 @@ fn spawn_modal(modal: &Modal, touch: bool, commands: &mut Commands) {
         Modal::Settings => {
             commands.spawn((DespawnOnExit(InRun), ModalPage, settings_modal()));
         }
-        Modal::Runes => {
-            commands.spawn((DespawnOnExit(InRun), ModalPage, super::runes::runes_ui()));
+        Modal::Combat => {
+            commands.spawn((DespawnOnExit(InRun), ModalPage, super::combat_guide::combat_guide()));
         }
     }
 }
@@ -100,7 +100,7 @@ fn clear_modals(_: On<ClearModals>, pages: Query<Entity, With<ModalPage>>, mut c
 pub enum Modal {
     Main,
     Settings,
-    Runes,
+    Combat,
 }
 #[derive(EntityEvent)]
 pub struct NewModal {

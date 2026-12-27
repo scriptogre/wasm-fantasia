@@ -5,7 +5,6 @@ mod enemy_ai;
 mod horde;
 mod lifecycle;
 pub mod schema;
-mod scripting;
 
 pub use schema::*;
 

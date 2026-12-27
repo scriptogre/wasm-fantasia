@@ -1,6 +1,5 @@
 use bevy::prelude::*;
-use game_core::combat::HIT_FRACTION;
-use game_core::weapons::{self, Attack};
+use game_core::weapons::{self, Attack, HIT_FRACTION};
 
 pub fn plugin(app: &mut App) {
     app.register_type::<Health>()

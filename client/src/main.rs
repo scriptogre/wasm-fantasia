@@ -21,7 +21,6 @@ pub mod profiling;
 pub mod rendering;
 pub mod scene;
 pub mod screens;
-pub mod scripting;
 pub mod ui;
 
 use asset_loading::{AudioSources, Models, ResourceHandles};
@@ -31,15 +30,6 @@ use ui::*;
 
 fn main() {
     let mut app = App::new();
-
-    #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
-    app.register_asset_source(
-        "runes",
-        bevy::asset::io::AssetSourceBuilder::platform_default(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../core/runes"),
-            None,
-        ),
-    );
 
     let window = WindowPlugin {
         primary_window: Some(Window {
@@ -113,7 +103,6 @@ fn main() {
         audio::plugin,
         asset_loading::plugin,
         ui::plugin,
-        scripting::plugin,
         game::plugin,
     ));
     #[cfg(not(target_arch = "wasm32"))]

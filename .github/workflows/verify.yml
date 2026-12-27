@@ -24,7 +24,7 @@ jobs:
           unzip -q .tools/verus.zip -d .tools
       - name: Verify laws and rejection cases
         run: python3 core/verification/check.py --verus .tools/verus-x86-linux/verus
-      - name: Test runtime hooks
+      - name: Test shared combat rules
         run: cargo +1.98.1 test -p game-core --locked
       - name: Check WASM
         run: CARGO_ENCODED_RUSTFLAGS='' cargo +1.98.1 check -p game-core --locked --target wasm32-unknown-unknown

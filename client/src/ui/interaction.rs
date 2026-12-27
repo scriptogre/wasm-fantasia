@@ -70,7 +70,7 @@ fn style_buttons(
         &Hovered,
         Has<Pressed>,
         Has<InteractionDisabled>,
-        Has<super::runes::InlineTerm>,
+        Has<super::combat_guide::InlineTerm>,
         &Children,
         &mut BackgroundColor,
         &mut BorderColor,

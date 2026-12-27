@@ -16,7 +16,7 @@ use crate::player::control::{Footstep, GroundPoundImpact, JumpLaunched, LandingI
 
 pub fn plugin(app: &mut App) {
     app.add_observer(on_hit_flash)
-        .add_observer(on_phantom_fist)
+        .add_observer(on_attack_trail)
         .add_observer(on_debug_hitbox)
         .add_systems(
             Startup,
@@ -205,7 +205,7 @@ fn create_arc_mesh(radius: f32, arc_angle: f32, height: f32, segments: u32) -> M
         .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
 
-fn on_phantom_fist(
+fn on_attack_trail(
     on: On<AttackIntent>,
     transforms: Query<(&Transform, &crate::combat::AttackState)>,
     assets: Option<Res<ArcSlashAssets>>,
@@ -217,9 +217,9 @@ fn on_phantom_fist(
 
     let Ok((tf, attack)) = transforms.get(on.attacker) else { return };
     let swing = attack.get_attack();
-    let (mesh, material, tilt, duration) = match swing.trail {
-        Trail::Ring => (&assets.ring, &assets.hook, 0.0, 0.22),
-        Trail::Arc { tilt } => (&assets.mesh, &assets.material, tilt, 0.14),
+    let (mesh, material, tilt) = match swing.trail {
+        Trail::Ring => (&assets.ring, &assets.hook, 0.0),
+        Trail::Arc { tilt } => (&assets.mesh, &assets.material, tilt),
     };
     let end_scale = Vec3::new(swing.reach, 1.0, swing.reach);
     let start_scale = end_scale * Vec3::new(0.4, 1.0, 0.4);
@@ -227,7 +227,7 @@ fn on_phantom_fist(
         DespawnOnExit(InRun),
         ArcSlash {
             timer: 0.0,
-            duration,
+            duration: swing.trail_duration,
             start_scale,
             end_scale,
         },
