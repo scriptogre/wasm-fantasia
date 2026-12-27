@@ -1,6 +1,7 @@
 //! Shared combat logic — constants, hit detection, timing, feedback.
 
 use crate::fury::Fury;
+use std::time::Duration;
 
 pub const KILL_GOAL: u32 = 40;
 pub const SLAM_FURY: i64 = 10;
@@ -257,11 +258,8 @@ pub mod effect_types {
     pub const STACKING_DAMAGE: u8 = 0;
 }
 
-/// Fraction of the attack at which the hit lands.
-pub const HIT_FRACTION: f32 = 0.35;
-
 /// Per-action feedback configuration, computed by rules.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HitFeedback {
     pub heavy: bool,
     pub hit_stop_duration: f32,
@@ -274,7 +272,7 @@ pub struct HitFeedback {
 
 impl HitFeedback {
     /// Standard melee hit feedback values.
-    pub fn standard(heavy: bool) -> Self {
+    pub const fn standard(heavy: bool) -> Self {
         Self {
             heavy,
             hit_stop_duration: if heavy { 0.09 } else { 0.045 },
@@ -287,22 +285,133 @@ impl HitFeedback {
     }
 }
 
-/// Compute the position displacement for a knockback hit.
-/// Both client (singleplayer) and server (multiplayer) call this to ensure
-/// identical knockback behavior. Returns the world-space offset to apply.
-///
-/// TODO(server-physics): Replace with physics impulse once Avian3d runs on the
-/// server. Both client and server will apply the same impulse; the physics
-/// engine handles the smooth displacement. Delete this function at that point.
-pub fn knockback_displacement(
-    radial_dir: glam::Vec2,
-    forward: glam::Vec2,
-    knockback: f32,
-    push: f32,
-    launch: f32,
-) -> glam::Vec3 {
-    let xz = radial_dir * knockback + forward * push;
-    glam::Vec3::new(xz.x, launch, xz.y)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Attack {
+    pub name: &'static str,
+    pub area: AttackArea,
+    pub timing: AttackTiming,
+    pub presentation: AttackPresentation,
+    pub hit: Hit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttackTiming {
+    pub windup: Duration,
+    pub recovery: Duration,
+}
+
+impl AttackTiming {
+    pub fn get_duration(self) -> Duration {
+        self.windup + self.recovery
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AttackPresentation {
+    pub animation: AttackAnimation,
+    /// Contact point in the source animation, from 0 to 1.
+    pub clip_contact: f32,
+    pub visual: AttackVisual,
+    pub visual_duration: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AttackVisual {
+    Crescent { tilt: f32 },
+    ShockwaveRing,
+}
+
+/// Multiplayer clip IDs. Zero means no attack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AttackAnimation {
+    PunchJab = 1,
+    PunchCross = 2,
+    MeleeHook = 3,
+}
+
+/// Radius in meters. Arc angles are measured in degrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AttackArea {
+    Arc { radius: f32, angle: f32 },
+    Circle { radius: f32 },
+}
+
+impl AttackArea {
+    pub fn get_radius(self) -> f32 {
+        match self {
+            Self::Arc { radius, .. } | Self::Circle { radius } => radius,
+        }
+    }
+
+    pub fn get_angle(self) -> f32 {
+        match self {
+            Self::Arc { angle, .. } => angle,
+            Self::Circle { .. } => 360.0,
+        }
+    }
+
+    /// The fighter's range and arc stats scale the weapon's base dimensions.
+    pub fn scale_by_stats(self, range: f32, arc: f32) -> Self {
+        let radius = self.get_radius() * (range / defaults::ATTACK_RANGE);
+        match self {
+            Self::Arc { angle, .. } => Self::Arc {
+                radius,
+                angle: angle * (arc / defaults::ATTACK_ARC),
+            },
+            Self::Circle { .. } => Self::Circle { radius },
+        }
+    }
+
+    pub fn apply_to(self, source: &mut crate::runtime::Combatant) {
+        let area = self.scale_by_stats(source.attack_range, source.attack_arc);
+        source.attack_range = area.get_radius();
+        source.attack_arc = area.get_angle();
+    }
+}
+
+/// What to apply to each target in the attack area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub ability: &'static str,
+    pub knockback: Knockback,
+    pub feedback: HitFeedback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Knockback {
+    pub direction: KnockbackDirection,
+    pub lift_speed: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnockbackDirection {
+    Outward,
+    Forward,
+}
+
+impl Knockback {
+    pub fn apply(self, offset: glam::Vec2, forward: glam::Vec2, strength: f32) -> glam::Vec3 {
+        let direction = match self.direction {
+            KnockbackDirection::Outward => offset.normalize_or(forward),
+            KnockbackDirection::Forward => forward,
+        };
+        let push = direction * strength;
+        glam::Vec3::new(push.x, self.lift_speed, push.y)
+    }
+}
+
+impl Hit {
+    pub fn ground_pound(lift_speed: f32) -> Self {
+        Self {
+            ability: "ground_pound",
+            knockback: Knockback {
+                direction: KnockbackDirection::Outward,
+                lift_speed,
+            },
+            feedback: HitFeedback::standard(true),
+        }
+    }
 }
 
 /// 2D cone check on XZ plane. Returns true if target is within range and arc.
@@ -341,6 +450,37 @@ pub fn can_attack(last_attack_micros: i64, now_micros: i64, attack_speed: f32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extend_windup_without_shortening_recovery() {
+        let mut timing = AttackTiming {
+            windup: Duration::from_millis(100),
+            recovery: Duration::from_millis(200),
+        };
+        timing.windup += Duration::from_millis(150);
+        assert_eq!(timing.get_duration(), Duration::from_millis(450));
+        assert_eq!(timing.recovery, Duration::from_millis(200));
+    }
+
+    #[test]
+    fn scale_weapon_dimensions_with_fighter_bonuses() {
+        let arc = AttackArea::Arc {
+            radius: 3.0,
+            angle: 90.0,
+        };
+        assert_eq!(
+            arc.scale_by_stats(6.0, 240.0),
+            AttackArea::Arc {
+                radius: 4.5,
+                angle: 120.0
+            }
+        );
+        let circle = AttackArea::Circle { radius: 5.0 };
+        assert_eq!(
+            circle.scale_by_stats(6.0, 240.0),
+            AttackArea::Circle { radius: 7.5 }
+        );
+    }
 
     #[test]
     fn stop_after_three_waves() {

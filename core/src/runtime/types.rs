@@ -44,10 +44,18 @@ pub struct Combatant {
 
 impl Combatant {
     pub fn can_reach(&self, x: f32, y: f32, z: f32) -> bool {
-        let dx = x - self.pos_x;
-        let dz = z - self.pos_z;
+        use glam::Vec2;
+        let offset = Vec2::new(x - self.pos_x, z - self.pos_z);
         (y - self.pos_y).abs() <= crate::combat::defaults::ATTACK_VERTICAL_REACH
-            && dx * dx + dz * dz <= self.attack_range * self.attack_range
+            && offset.length_squared() <= self.attack_range.powi(2)
+            && (self.attack_arc == 360.0
+                || crate::combat::cone_hit_check(
+                    Vec2::new(self.pos_x, self.pos_z),
+                    Vec2::new(self.dir_x, self.dir_z).normalize_or_zero(),
+                    Vec2::new(x, z),
+                    self.attack_range,
+                    (self.attack_arc.to_radians() / 2.0).cos(),
+                ))
     }
 }
 

@@ -6,7 +6,7 @@ use crate::scripting::{EntityBehaviors, ScriptRegistryRes};
 use avian3d::prelude::LinearVelocity;
 use bevy_enhanced_input::prelude::Fire;
 use bevy_tnua::prelude::TnuaController;
-use game_core::combat::{HitFeedback, defaults, ground_pound};
+use game_core::combat::{Hit, HitFeedback, defaults, ground_pound};
 use game_core::runtime::types::Combatant as ScriptCombatant;
 
 /// Visual constants for attack effects
@@ -36,7 +36,7 @@ fn tick_fury(time: Res<Time<Real>>, mut stats: Query<&mut Stats>) {
 }
 
 /// `Fire` repeats while Attack is held, so holding and tapping both chain swings.
-fn buffer_attack(_: On<Fire<Attack>>, mut buffer: ResMut<InputBuffer>) {
+fn buffer_attack(_: On<Fire<AttackInput>>, mut buffer: ResMut<InputBuffer>) {
     buffer.buffer_attack();
 }
 
@@ -189,17 +189,17 @@ fn predict_attack(
 ) {
     let (attacker, transform, health, mut stats, attack, behaviors) = player;
     let mut source = build_combatant(attacker, transform, health, Some(&stats));
-    let (ability, launch, powered) = if let Some(pos) = impact {
+    let strike = if let Some(pos) = impact {
         source.pos_x = pos.x;
         source.pos_y = pos.y;
         source.pos_z = pos.z;
         source.attack_range = ground_pound::RADIUS;
         source.attack_arc = 360.0;
-        ("ground_pound", ground_pound::LAUNCH, true)
+        Hit::ground_pound(ground_pound::LAUNCH)
     } else {
         let swing = attack.get_attack();
-        source.attack_range *= swing.reach;
-        (swing.ability, swing.launch, swing.heavy)
+        swing.area.apply_to(&mut source);
+        swing.hit
     };
     let origin = impact.unwrap_or(transform.translation);
     let forward = transform.forward().xz().normalize_or_zero();
@@ -212,23 +212,19 @@ fn predict_attack(
         .map(|(e, tf, hp)| build_combatant(e, tf, hp, None))
         .collect();
     let behaviors = behaviors.map(|b| b.0.clone()).unwrap_or_default();
-    let result =
-        match registry
-            .0
-            .resolve_attack(
-                ability,
-                source,
-                targets,
-                behaviors,
-                game_core::rng::roll_attack(attack.attack_count),
-            )
-        {
-            Ok(result) => result,
-            Err(e) => {
-                warn!("Rune attack failed: {e}");
-                return;
-            }
-        };
+    let result = match registry.0.resolve_attack(
+        strike.ability,
+        source,
+        targets,
+        behaviors,
+        game_core::rng::roll_attack(attack.attack_count),
+    ) {
+        Ok(result) => result,
+        Err(e) => {
+            warn!("Rune attack failed: {e}");
+            return;
+        }
+    };
     if let Some(fury) = result.fury {
         stats.fury = fury;
     }
@@ -240,16 +236,20 @@ fn predict_attack(
         let Ok((_, tf, _)) = enemies.get(target) else {
             continue;
         };
-        let radial = (tf.translation - origin).xz().normalize_or(forward);
-        let force =
-            game_core::combat::knockback_displacement(radial, forward, hit.knockback, 0.0, launch);
+        let force = strike
+            .knockback
+            .apply((tf.translation - origin).xz(), forward, hit.knockback);
         commands.trigger(DamageDealt {
             source: attacker,
             target,
             damage: hit.damage,
             force,
             is_crit: hit.is_crit,
-            feedback: HitFeedback::standard(hit.is_crit || powered),
+            feedback: if hit.is_crit {
+                HitFeedback::standard(true)
+            } else {
+                strike.feedback
+            },
         });
     }
 }
