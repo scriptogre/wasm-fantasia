@@ -1,10 +1,10 @@
 use crate::*;
 
-mod attack;
 mod damage;
 pub(crate) mod enemy;
 mod feedback;
 mod floaters;
+mod player;
 mod reaction;
 mod sound;
 pub(crate) mod targeting;
@@ -21,7 +21,7 @@ pub use floaters::*;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins((
-        attack::plugin,
+        player::plugin,
         damage::plugin,
         enemy::plugin,
         feedback::plugin,

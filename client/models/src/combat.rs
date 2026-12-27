@@ -1,5 +1,8 @@
 use bevy::prelude::*;
-use game_core::weapons::{self, Attack};
+use game_core::{
+    combat::{Attack, ComboStep},
+    weapons,
+};
 
 pub fn plugin(app: &mut App) {
     app.register_type::<Health>()
@@ -51,7 +54,7 @@ pub struct AttackState {
 }
 
 impl AttackState {
-    pub fn get_step(&self) -> weapons::ComboStep {
+    pub fn get_step(&self) -> ComboStep {
         weapons::get_step(self.attack_count)
     }
 

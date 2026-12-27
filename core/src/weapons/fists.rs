@@ -1,8 +1,7 @@
-use super::{
-    Attack, AttackAnimation, AttackMotion, AttackPresentation, AttackTiming, AttackVisual,
-    ComboStep,
+use crate::combat::{
+    Attack, AttackAnimation, AttackArea, AttackMotion, AttackPresentation, AttackTiming,
+    AttackVisual, Collision, ComboStep, Hit, HitFeedback, Knockback, KnockbackDirection,
 };
-use crate::combat::{AttackArea, Collision, Hit, HitFeedback, Knockback, KnockbackDirection};
 use std::time::Duration;
 
 pub const NAME: &str = "Fists";

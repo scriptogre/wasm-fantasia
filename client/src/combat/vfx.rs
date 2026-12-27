@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use game_core::combat::ground_pound;
-use game_core::weapons::AttackVisual;
+use game_core::combat::AttackVisual;
 use rand::Rng;
 
 use crate::combat::{AttackIntent, AttackState, HitLanded, Shattered, SwingStarted};

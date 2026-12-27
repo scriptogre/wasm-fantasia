@@ -1,12 +1,12 @@
 use super::*;
 use game_core::{
-    combat::{AttackArea, SLAM_FURY, defaults},
+    combat::{AttackArea, ComboStep, SLAM_FURY, defaults},
     fury, weapons,
 };
 
 #[derive(Clone, Copy, PartialEq)]
 enum Topic {
-    Strike(weapons::ComboStep),
+    Strike(ComboStep),
     Slam,
     Crit,
     Fury,
@@ -289,7 +289,7 @@ fn build_row(ability: Topic, selected: Topic) -> impl Bundle {
 fn build_details(topic: Topic) -> impl Bundle {
     let normal = fury::on_hit(0, false).stacks;
     let critical = fury::on_hit(0, true).stacks;
-    let gain = format!("gains {normal} stack on hit, or {critical} on a critical hit.");
+    let gain = format!("Gain {normal} stack on hit, or {critical} on a critical hit.");
     (
         columns(),
         children![
@@ -303,7 +303,10 @@ fn build_details(topic: Topic) -> impl Bundle {
                             column_gap: Px(12.0),
                             ..default()
                         },
-                        children![spawn_icon(topic.icon(), 28.0), header(topic.title(), 28.0)]
+                        children![
+                            spawn_icon(topic.icon(), 28.0),
+                            header(Props::new(topic.title()).width(Percent(100.0)), 28.0)
+                        ]
                     ),
                     label(Props::new(topic.describe()).font_size(18.0)),
                 ]
@@ -314,7 +317,7 @@ fn build_details(topic: Topic) -> impl Bundle {
                     rule(),
                     build_interaction(
                         Topic::Crit,
-                        "multiplies damage and knockback before a hit.".into()
+                        "Multiplies damage and knockback before a hit.".into()
                     ),
                     build_interaction(Topic::Fury, gain),
                 ]
@@ -337,8 +340,8 @@ fn populate_guide(
                 parent.spawn(label(
                     Props::new(title).font_size(15.0).color(colors::INK_SOFT),
                 ));
-                for attack in weapons::COMBO {
-                    parent.spawn(build_row(Topic::Strike(attack), selected.0));
+                for step in weapons::COMBO {
+                    parent.spawn(build_row(Topic::Strike(step), selected.0));
                 }
                 parent.spawn(build_row(Topic::Slam, selected.0));
                 parent.spawn(build_details(selected.0));
@@ -349,15 +352,14 @@ fn populate_guide(
 fn build_interaction(topic: Topic, text: String) -> impl Bundle {
     (
         Node {
-            flex_wrap: FlexWrap::Wrap,
-            align_items: AlignItems::Center,
-            column_gap: Px(4.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexStart,
             margin: UiRect::top(Px(12.0)),
             ..default()
         },
         children![
             (InlineTerm, build_term(topic, false, false)),
-            label(Props::new(text).font_size(16.0))
+            label(Props::new(text).font_size(16.0).width(Percent(100.0)))
         ],
     )
 }
