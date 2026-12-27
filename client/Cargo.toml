@@ -57,7 +57,6 @@ bevy-inspector-egui = { version = "0.38", optional = true }
 bevy_skein = "0.7"                                                                         # blender integration
 
 avian3d = { version = "0.8", features = ["debug-plugin", "3d", "parallel", "collider-from-mesh"] }
-bevy_hanabi = { version = "0.20", default-features = false, features = ["3d"] }              # GPU particle effects
 bevy_open_vat = "0.20.1"
 bevy_seedling = { version = "0.9", features = ["hrtf"] }
 

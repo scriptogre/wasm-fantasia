@@ -88,7 +88,6 @@ fn main() {
         bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
         bevy::diagnostic::EntityCountDiagnosticsPlugin::default(),
     ));
-    app.add_plugins(bevy_hanabi::HanabiPlugin);
     app.add_plugins(bevy_open_vat::prelude::OpenVatPlugin);
 
     app.add_systems(

@@ -36,7 +36,7 @@ pub struct HitStop {
 }
 
 impl HitStop {
-    pub const MAX_DURATION: f32 = 0.12;
+    pub const MAX_DURATION: f32 = 0.16;
 }
 
 fn on_hit_stop(
@@ -92,16 +92,21 @@ fn tick_hit_stop(
 
 // ── Screen Shake ────────────────────────────────────────────────────
 
+/// Impact energy from 0 to 1. It drives the shake, the lens and the fist light.
 #[derive(Resource, Default)]
 pub struct ScreenShake {
     pub trauma: f32,
 }
 
 impl ScreenShake {
-    pub const DECAY: f32 = 2.5;
-    pub const MAX_TRANSLATION: f32 = 0.25;
+    pub const DECAY: f32 = 2.4;
+    pub const MAX_TRANSLATION: f32 = 0.42;
     pub const NOISE_SPEED: f32 = 25.0;
-    pub const EXPONENT: f32 = 2.0;
+
+    /// Squared, so heavy blows stand far above light ones.
+    pub fn energy(&self) -> f32 {
+        self.trauma * self.trauma
+    }
 }
 
 fn on_screen_shake(
@@ -112,9 +117,8 @@ fn on_screen_shake(
     if local_check.get(on.event().source).is_err() {
         return;
     }
-    let intensity = on.event().feedback.shake_intensity;
-    let diminish = 1.0 - shake.trauma * 0.7;
-    shake.trauma = (shake.trauma + intensity * diminish).min(0.7);
+    // The strongest hit wins. Adding them up made every punch into a crowd feel the same.
+    shake.trauma = shake.trauma.max(on.feedback.shake_intensity);
 }
 
 fn shake_when_hurt(
@@ -145,7 +149,7 @@ fn apply_camera_shake(
         return;
     };
 
-    let shake_amount = shake.trauma.powf(ScreenShake::EXPONENT);
+    let shake_amount = shake.energy();
     let t = time.elapsed_secs() * ScreenShake::NOISE_SPEED;
 
     let x_noise = (t * 1.0).sin() * 0.5 + (t * 2.3).cos() * 0.3 + (t * 4.1).sin() * 0.2;
@@ -159,6 +163,8 @@ fn apply_camera_shake(
 
 fn on_rumble(
     on: On<HitLanded>,
+    time: Res<Time<Real>>,
+    mut last_rumble: Local<f32>,
     gamepads: Query<Entity, With<Gamepad>>,
     mut rumble: MessageWriter<GamepadRumbleRequest>,
     local_check: Query<(), With<crate::combat::PlayerCombatant>>,
@@ -166,6 +172,11 @@ fn on_rumble(
     if local_check.get(on.event().source).is_err() {
         return;
     }
+    // One pulse per swing. Requests add up, so a crowd would max out the motors.
+    if *last_rumble == time.elapsed_secs() {
+        return;
+    }
+    *last_rumble = time.elapsed_secs();
 
     let feedback = &on.event().feedback;
 

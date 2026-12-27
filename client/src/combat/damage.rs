@@ -6,7 +6,7 @@ use game_client_models::player::RemotePlayer;
 
 /// Seconds of knockback shown at once, before the server moves the enemy.
 const FLINCH_SECS: f32 = 0.05;
-const BODY_LIFETIME: f32 = 0.6;
+const BODY_LIFETIME: f32 = 0.9;
 /// A predicted kill the server never confirms ends after this long.
 const PREDICTION_TIMEOUT: f32 = 1.5;
 
@@ -16,8 +16,14 @@ const PREDICTION_TIMEOUT: f32 = 1.5;
 /// shove. 1.0 = shove velocity equals knockback value directly.
 const KNOCKBACK_SHOVE_SCALE: f32 = 1.0;
 
+/// Blows that wait for a flying body to arrive, with the seconds left.
+#[derive(Resource, Default)]
+struct IncomingHits(Vec<(f32, HitLanded)>);
+
 pub fn plugin(app: &mut App) {
-    app.add_observer(on_damage)
+    app.init_resource::<IncomingHits>()
+        .add_systems(OnExit(InRun), |mut hits: ResMut<IncomingHits>| hits.0.clear())
+        .add_observer(on_damage)
         .add_observer(on_death)
         .add_systems(
             FixedUpdate,
@@ -30,6 +36,7 @@ pub fn plugin(app: &mut App) {
             Update,
             (
                 tick_dying,
+                land_incoming_hits,
                 sync_life_state
                     .run_if(in_state(Screen::Gameplay).or_else(in_state(Screen::GameOver))),
             ),
@@ -39,12 +46,14 @@ pub fn plugin(app: &mut App) {
 /// Observer: apply damage and knockback when [`DamageDealt`] is triggered.
 ///
 /// Enemy health, flinch and death are predictions. The reconciler overwrites
-/// them with server state.
+/// them with server state. A delayed blow kills at once too, so the body holds
+/// still until its killer arrives, even when the server answers first.
 fn on_damage(
     on: On<DamageDealt>,
     mut targets: Query<(&mut Health, &mut Transform)>,
     enemies: Query<(), With<Enemy>>,
     tnua_entities: Query<(), With<TnuaController<ControlScheme>>>,
+    mut incoming: ResMut<IncomingHits>,
     mut commands: Commands,
 ) {
     let event = on.event();
@@ -58,8 +67,8 @@ fn on_damage(
         if died {
             commands
                 .entity(event.target)
-                .try_insert(Dying::launch(event.force, false));
-        } else {
+                .try_insert(Dying::launch(event.force, event.delay, false));
+        } else if event.delay <= 0.0 {
             transform.translation += event.force.with_y(0.0) * FLINCH_SECS;
         }
     }
@@ -72,13 +81,19 @@ fn on_damage(
     }
 
     // Trigger hit feedback (VFX, damage numbers, screen shake, etc.) regardless
-    commands.trigger(HitLanded {
+    let hit = HitLanded {
         source: event.source,
         target: event.target,
         damage: event.damage,
+        force: event.force,
         is_crit: event.is_crit,
         feedback: event.feedback,
-    });
+    };
+    if event.delay > 0.0 {
+        incoming.0.push((event.delay, hit));
+    } else {
+        commands.trigger(hit);
+    }
 
     if died {
         commands.trigger(Died {
@@ -86,6 +101,20 @@ fn on_damage(
             entity: event.target,
         });
     }
+}
+
+fn land_incoming_hits(
+    time: Res<Time>,
+    mut incoming: ResMut<IncomingHits>,
+    mut commands: Commands,
+) {
+    incoming.0.retain_mut(|(delay, hit)| {
+        *delay -= time.delta_secs();
+        if *delay <= 0.0 {
+            commands.trigger(hit.clone());
+        }
+        *delay > 0.0
+    });
 }
 
 /// Feed the pending knockback shove into Tnua's action pipeline.
@@ -108,7 +137,7 @@ fn apply_pending_knockback(
     }
 }
 
-/// Throw the body, bounce it once or twice, then shrink it away.
+/// Throw the body and shatter it on the ground. An unconfirmed body bounces on.
 fn tick_dying(
     time: Res<Time>,
     mut bodies: Query<(Entity, &mut Dying, &mut Transform, &mut Health)>,
@@ -117,21 +146,26 @@ fn tick_dying(
     let dt = time.delta_secs();
     for (entity, mut body, mut transform, mut health) in &mut bodies {
         body.elapsed += dt;
+        if body.elapsed < 0.0 {
+            continue;
+        }
         body.velocity.y -= 30.0 * dt;
         transform.translation += body.velocity * dt;
-        if transform.translation.y < 0.5 {
+        let landed = transform.translation.y < 0.5;
+        if landed {
             transform.translation.y = 0.5;
             body.velocity *= Vec3::new(0.6, -0.4, 0.6);
         }
         let axis = Vec3::Y.cross(body.velocity).normalize_or(Vec3::X);
-        transform.rotate(Quat::from_axis_angle(axis, 10.0 * dt));
-        let shrink = (BODY_LIFETIME - body.elapsed) / 0.2;
-        transform.scale = Vec3::splat(shrink.clamp(0.01, 1.0));
+        transform.rotate(Quat::from_axis_angle(axis, 11.0 * dt));
 
-        if body.confirmed && body.elapsed >= BODY_LIFETIME {
+        if body.confirmed && (landed || body.elapsed >= BODY_LIFETIME) {
+            commands.trigger(Shattered {
+                position: transform.translation,
+                velocity: body.velocity,
+            });
             commands.entity(entity).try_despawn();
         } else if body.elapsed >= PREDICTION_TIMEOUT {
-            transform.scale = Vec3::ONE;
             health.current = health.current.max(1.0);
             commands.entity(entity).try_remove::<Dying>();
         }
@@ -191,17 +225,18 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Time>()
             .add_systems(Update, tick_dying);
-        let mut spawn = |confirmed| {
+        let mut spawn = |delay, confirmed| {
             app.world_mut()
                 .spawn((
                     Enemy,
                     Health { current: 0.0, max: 50.0 },
                     Transform::from_xyz(0.0, 1.0, 0.0),
-                    Dying::launch(Vec3::X * 6.0, confirmed),
+                    Dying::launch(Vec3::X * 6.0, delay, confirmed),
                 ))
                 .id()
         };
-        let (killed, mispredicted) = (spawn(true), spawn(false));
+        let (killed, mispredicted) = (spawn(0.0, true), spawn(0.0, false));
+        let waiting = spawn(PREDICTION_TIMEOUT * 2.0, true);
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_secs_f32(PREDICTION_TIMEOUT));
@@ -209,6 +244,8 @@ mod tests {
         assert!(app.world().get_entity(killed).is_err());
         assert!(app.world().get::<Dying>(mispredicted).is_none());
         assert!(!app.world().get::<Health>(mispredicted).unwrap().is_dead());
+        let still = app.world().get::<Transform>(waiting).unwrap();
+        assert_eq!(still.translation, Vec3::Y, "hold until the crash arrives");
     }
 
     #[test]

@@ -276,7 +276,7 @@ impl HitFeedback {
         heavy: true,
         pitch: 1.0,
         hit_stop_duration: 0.09,
-        shake_intensity: 0.42,
+        shake_intensity: 0.60,
         flash_duration: 0.15,
         rumble_strong: 0.65,
         rumble_weak: 0.21,
@@ -317,6 +317,49 @@ impl Direction {
     }
 }
 
+/// What a launched body does to the rows it flies into.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crash {
+    /// How far a body carries, and how far to each side it hits.
+    pub reach: f32,
+    pub width: f32,
+    /// Flight speed in m/s. It delays each contact.
+    pub speed: f32,
+    /// Rows that fall in turn. Each fallen row flies into the next.
+    pub rows: u32,
+    /// Multipliers on the attacker's base stats.
+    pub damage: f32,
+    pub knockback: f32,
+    pub launch: f32,
+    pub feedback: HitFeedback,
+}
+
+/// A body in flight, from the moment it was struck.
+#[derive(Clone, Copy)]
+struct Flight {
+    from: Vec3,
+    heading: Vec2,
+    delay: f32,
+}
+
+impl Crash {
+    /// The flight of whoever `body` hits at `position`, if its path gets there.
+    fn meet(&self, body: &Flight, position: Vec3) -> Option<Flight> {
+        let offset = position - body.from;
+        let along = offset.xz().dot(body.heading);
+        let aside = offset.xz().perp_dot(body.heading).abs();
+        (along > 0.0
+            && along <= self.reach
+            && aside <= self.width
+            && offset.y.abs() <= defaults::ATTACK_VERTICAL_REACH)
+            .then(|| Flight {
+                from: position,
+                heading: offset.xz().normalize_or(body.heading),
+                delay: body.delay + along / self.speed,
+            })
+    }
+}
+
 pub enum Strike {
     Weapon(Attack),
     Slam,
@@ -340,6 +383,9 @@ pub struct Hit {
     pub force: Vec3,
     pub is_crit: bool,
     pub feedback: HitFeedback,
+    /// Seconds until a flying body reaches this target. Zero for a direct hit.
+    /// Damage is final at once. Only the presentation waits.
+    pub delay: f32,
 }
 
 /// Absolute values after applying the attacker's stats.
@@ -350,6 +396,7 @@ struct Impact {
     damage: f32,
     knockback: f32,
     launch: f32,
+    crash: Option<Crash>,
     feedback: HitFeedback,
 }
 
@@ -362,6 +409,7 @@ impl Attacker {
             damage: self.damage * power * if charged { 2.0 } else { 1.0 },
             knockback: ground_pound::KNOCKBACK,
             launch,
+            crash: None,
             feedback: HitFeedback::HEAVY,
         };
         match strike {
@@ -372,6 +420,7 @@ impl Attacker {
                 damage: self.damage * attack.damage,
                 knockback: self.knockback * attack.knockback,
                 launch: attack.launch,
+                crash: attack.crash,
                 feedback: attack.feedback,
             },
             Strike::Slam => slam(
@@ -403,37 +452,100 @@ impl Attacker {
             impact.feedback
         };
         let mut hits = Vec::new();
+        let mut launched = Vec::new();
+        let mut standing = Vec::new();
         for (target, position, health) in targets {
             let delta = position - self.origin;
-            if !delta.is_finite()
-                || health <= 0.0
-                || delta.y.abs() > defaults::ATTACK_VERTICAL_REACH
+            if !delta.is_finite() || health <= 0.0 {
+                continue;
+            }
+            if delta.y.abs() > defaults::ATTACK_VERTICAL_REACH
                 || !impact
                     .targets
                     .contains(delta.xz(), self.forward, impact.range, self.arc)
             {
+                if impact.crash.is_some() {
+                    standing.push((target, position, health));
+                }
                 continue;
+            }
+            let force = impact.direction.knockback(
+                delta.xz(),
+                self.forward,
+                impact.knockback * multiplier,
+                impact.launch,
+            );
+            if impact.crash.is_some() {
+                launched.push(Flight {
+                    from: position,
+                    heading: force.xz().normalize_or_zero(),
+                    delay: 0.0,
+                });
             }
             hits.push((
                 target,
                 Hit {
                     damage: (impact.damage * multiplier).min(health).max(0.0),
-                    force: impact.direction.knockback(
-                        delta.xz(),
-                        self.forward,
-                        impact.knockback * multiplier,
-                        impact.launch,
-                    ),
+                    force,
                     is_crit,
                     feedback,
+                    delay: 0.0,
                 },
             ));
+        }
+        if let Some(crash) = impact.crash {
+            self.knock_down_rows(crash, is_crit, launched, standing, &mut hits);
+        }
+        for _ in &hits {
             *fury = fury::on_hit(fury.stacks, is_crit);
         }
         if charged {
             *fury = Fury::default();
         }
         hits
+    }
+
+    /// Follow launched bodies into the next rows. Each target falls once, to
+    /// the first body that reaches it.
+    fn knock_down_rows<T>(
+        &self,
+        crash: Crash,
+        is_crit: bool,
+        mut launched: Vec<Flight>,
+        mut standing: Vec<(T, Vec3, f32)>,
+        hits: &mut Vec<(T, Hit)>,
+    ) {
+        let multiplier = if is_crit { self.crit_multiplier } else { 1.0 };
+        for _ in 0..crash.rows {
+            let mut struck = Vec::new();
+            let mut untouched = Vec::new();
+            for (target, position, health) in standing {
+                let Some(flight) = launched
+                    .iter()
+                    .filter_map(|body| crash.meet(body, position))
+                    .min_by(|a, b| a.delay.total_cmp(&b.delay))
+                else {
+                    untouched.push((target, position, health));
+                    continue;
+                };
+                let push = flight.heading * self.knockback * crash.knockback;
+                hits.push((
+                    target,
+                    Hit {
+                        damage: (self.damage * crash.damage * multiplier)
+                            .min(health)
+                            .max(0.0),
+                        force: Vec3::new(push.x, crash.launch, push.y),
+                        is_crit,
+                        feedback: crash.feedback,
+                        delay: flight.delay,
+                    },
+                ));
+                struck.push(flight);
+            }
+            launched = struck;
+            standing = untouched;
+        }
     }
 }
 
@@ -445,22 +557,23 @@ pub fn can_attack(last_attack_micros: i64, now_micros: i64, attack_speed: f32) -
 }
 
 #[cfg(test)]
+pub(crate) fn make_attacker() -> Attacker {
+    Attacker {
+        origin: Vec3::ZERO,
+        forward: Vec2::NEG_Y,
+        sequence: 1,
+        damage: 25.0,
+        knockback: 6.0,
+        range: 4.0,
+        arc: 180.0,
+        crit_chance: 0.0,
+        crit_multiplier: 2.5,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    fn make_attacker() -> Attacker {
-        Attacker {
-            origin: Vec3::ZERO,
-            forward: Vec2::NEG_Y,
-            sequence: 1,
-            damage: 25.0,
-            knockback: 6.0,
-            range: 4.0,
-            arc: 180.0,
-            crit_chance: 0.0,
-            crit_multiplier: 2.5,
-        }
-    }
 
     #[test]
     fn miss_keeps_fury_unless_the_slam_was_charged() {

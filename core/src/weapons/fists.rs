@@ -1,84 +1,131 @@
-use super::{Attack, AttackAnimation, Direction, HitFeedback, Targets, Trail};
+use super::{Attack, AttackAnimation, Crash, Direction, HitFeedback, Motion, Targets, Trail};
 
 pub const NAME: &str = "Fists";
 pub const COMBO: [Attack; 3] = [JAB, CROSS, FINISHER];
 pub const LUNGE_RANGE: f32 = 6.0;
 pub const LUNGE_STOP: f32 = 1.5;
-pub const LUNGE_SPEED: f32 = 40.0;
-pub const HIT_FRACTION: f32 = 0.35;
+pub const LUNGE_SPEED: f32 = 48.0;
 pub const IMPACT_SOUND: &str = "audio/sfx/punch.wav";
 
-/// Quick and light: a narrow, straight trail and a high snap.
+/// A snap from the left that holds the crowd in place.
 const JAB: Attack = Attack {
     name: "Jab",
-    damage: 1.0,
-    knockback: 1.0,
+    damage: 0.8,
+    knockback: 0.35,
     targets: Targets::Arc,
     direction: Direction::Outward,
     animation: AttackAnimation::PunchJab,
-    spin: 0.0,
-    trail: Trail::Arc { tilt: 0.12, width: 0.35 },
-    trail_duration: 0.12,
-    duration: 0.38,
+    motion: Motion {
+        spin: 0.0,
+        twist: -0.4,
+        lean: 0.15,
+        hop: 0.0,
+    },
+    trail: Trail::Arc {
+        tilt: 0.16,
+        side: -1.0,
+    },
+    trail_duration: 0.20,
+    duration: 0.36,
+    windup: 0.34,
     clip_contact: 0.55,
     reach: 1.0,
     launch: 3.0,
+    crash: None,
     feedback: HitFeedback {
         heavy: false,
-        pitch: 1.15,
-        hit_stop_duration: 0.03,
-        shake_intensity: 0.10,
+        pitch: 1.25,
+        hit_stop_duration: 0.035,
+        shake_intensity: 0.22,
         flash_duration: 0.06,
-        rumble_strong: 0.20,
-        rumble_weak: 0.30,
+        rumble_strong: 0.15,
+        rumble_weak: 0.40,
         rumble_duration: 45.0,
     },
 };
 
-/// Firmer: a wide, slanted trail, a lower smack and a longer bite.
+/// Pops the whole front off its feet, so the finisher meets it in the air.
 const CROSS: Attack = Attack {
     name: "Cross",
+    damage: 1.0,
     animation: AttackAnimation::PunchCross,
-    trail: Trail::Arc { tilt: -0.38, width: 0.8 },
-    trail_duration: 0.16,
+    motion: Motion {
+        spin: 0.0,
+        twist: 0.55,
+        lean: 0.25,
+        hop: 0.0,
+    },
+    trail: Trail::Arc {
+        tilt: -0.34,
+        side: 1.0,
+    },
+    trail_duration: 0.24,
+    duration: 0.40,
+    windup: 0.36,
+    reach: 1.1,
+    launch: 8.0,
     feedback: HitFeedback {
         heavy: false,
         pitch: 0.95,
-        hit_stop_duration: 0.055,
-        shake_intensity: 0.20,
+        hit_stop_duration: 0.065,
+        shake_intensity: 0.38,
         flash_duration: 0.09,
-        rumble_strong: 0.40,
-        rumble_weak: 0.20,
-        rumble_duration: 70.0,
+        rumble_strong: 0.45,
+        rumble_weak: 0.25,
+        rumble_duration: 75.0,
     },
     ..JAB
 };
 
-/// Whip around once, freeze the whole crowd on contact, then blast it outward.
-// TODO: Connect the finisher's radial launch to enemy collisions.
+/// Coil, leap and whip around once, then blast the circle into the rows behind it.
 const FINISHER: Attack = Attack {
     name: "Finisher",
-    damage: 2.0,
-    knockback: 1.6,
+    damage: 2.4,
+    knockback: 2.6,
     targets: Targets::Nearby,
     direction: Direction::Outward,
     animation: AttackAnimation::MeleeHook,
-    spin: 1.0,
-    trail: Trail::Ring { height: 2.5 },
-    trail_duration: 0.32,
-    duration: 0.50,
+    motion: Motion {
+        spin: 1.0,
+        twist: 0.7,
+        lean: 0.5,
+        hop: 0.7,
+    },
+    trail: Trail::Ring,
+    trail_duration: 0.42,
+    duration: 0.60,
+    windup: 0.46,
     clip_contact: 0.50,
-    reach: 1.15,
-    launch: 5.5,
+    reach: 1.25,
+    launch: 6.0,
+    crash: Some(Crash {
+        reach: 6.5,
+        width: 1.0,
+        speed: 16.0,
+        rows: 2,
+        damage: 1.4,
+        knockback: 1.6,
+        launch: 5.0,
+        feedback: HitFeedback {
+            heavy: false,
+            pitch: 1.1,
+            hit_stop_duration: 0.0,
+            shake_intensity: 0.26,
+            flash_duration: 0.12,
+            rumble_strong: 0.30,
+            rumble_weak: 0.30,
+            rumble_duration: 40.0,
+        },
+    }),
     feedback: HitFeedback {
         heavy: true,
         pitch: 0.72,
-        hit_stop_duration: 0.11,
-        shake_intensity: 0.42,
-        flash_duration: 0.18,
-        rumble_strong: 0.90,
-        rumble_weak: 0.40,
-        rumble_duration: 160.0,
+        hit_stop_duration: 0.14,
+        shake_intensity: 0.80,
+        flash_duration: 0.20,
+        rumble_strong: 1.0,
+        rumble_weak: 0.50,
+        rumble_duration: 200.0,
     },
 };
 
@@ -97,6 +144,19 @@ fn repeat_combo_after_finisher() {
 }
 
 #[test]
+fn keep_the_crowd_in_reach_until_the_finisher() {
+    use crate::combat::defaults;
+    let drift: f32 = [JAB, CROSS]
+        .iter()
+        // Time in the air under the server's 30 m/s² gravity.
+        .map(|a| defaults::KNOCKBACK * a.knockback * 2.0 * a.launch / 30.0)
+        .sum();
+    assert!(LUNGE_STOP + drift < defaults::ATTACK_RANGE * FINISHER.reach);
+    let softened = defaults::ATTACK_DAMAGE * (JAB.damage + CROSS.damage);
+    assert!(softened < 50.0, "the finisher should land the kill");
+}
+
+#[test]
 fn push_the_same_group_forward_or_outward() {
     use glam::{Vec2, Vec3};
     let finisher = get_attack(3);
@@ -110,4 +170,40 @@ fn push_the_same_group_forward_or_outward() {
     let push = |attack: Attack| attack.direction.knockback(Vec2::X, Vec2::NEG_Y, 6.0, 0.0);
     assert_eq!(push(finisher), Vec3::X * 6.0);
     assert_eq!(push(mix), Vec3::NEG_Z * 6.0);
+}
+
+#[test]
+fn finisher_knocks_down_the_rows_behind_the_circle() {
+    use crate::combat::{Strike, make_attacker};
+    use crate::fury::Fury;
+    use glam::Vec3;
+
+    let attacker = make_attacker();
+    let mut fury = Fury::default();
+    let targets = [
+        ("circle", Vec3::X * 2.0, 100.0),
+        ("second row", Vec3::X * 7.0, 100.0),
+        ("third row", Vec3::X * 12.0, 100.0),
+        ("fourth row", Vec3::X * 17.0, 100.0),
+        ("beside the path", Vec3::new(7.0, 0.0, 3.0), 100.0),
+        ("behind nobody", Vec3::NEG_X * 7.0, 100.0),
+    ];
+    let finisher = Strike::Weapon(FINISHER);
+    let hits = attacker.resolve(finisher, &mut fury, targets.into_iter());
+    assert_eq!(
+        hits.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        ["circle", "second row", "third row"]
+    );
+    assert!(hits.iter().all(|(_, hit)| hit.damage > 0.0));
+    assert_eq!(hits[0].1.delay, 0.0);
+    assert!(hits[1].1.delay > 0.0 && hits[2].1.delay > hits[1].1.delay);
+    assert!(hits.iter().all(|(_, hit)| hit.force.x > 0.0));
+    assert_eq!(fury.stacks, 3);
+
+    let jab = Strike::Weapon(JAB);
+    let ahead = [
+        ((), Vec3::NEG_Z * 2.0, 100.0),
+        ((), Vec3::NEG_Z * 7.0, 100.0),
+    ];
+    assert_eq!(attacker.resolve(jab, &mut fury, ahead.into_iter()).len(), 1);
 }

@@ -39,8 +39,14 @@ impl Topic {
                     Targets::Arc => "in front of you",
                     Targets::Nearby => "around you",
                 };
+                let crash = a.crash.map_or(String::new(), |crash| {
+                    format!(
+                        " Launched enemies crash into the next rows for {}× damage.",
+                        crash.damage
+                    )
+                });
                 format!(
-                    "Hit enemies {area} for {}× damage and {}× knockback.",
+                    "Hit enemies {area} for {}× damage and {}× knockback.{crash}",
                     a.damage, a.knockback
                 )
             }
