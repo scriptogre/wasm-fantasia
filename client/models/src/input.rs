@@ -90,7 +90,7 @@ fn log_crouch_end(_on: On<Complete<Crouch>>) {
     debug!("Crouch end");
 }
 
-fn log_attack(_on: On<Start<Attack>>) {
+fn log_attack(_on: On<Start<AttackInput>>) {
     debug!("Attack");
 }
 
@@ -110,7 +110,7 @@ pub struct Pan;
 
 #[derive(InputAction)]
 #[action_output(bool)]
-pub struct Attack;
+pub struct AttackInput;
 
 #[derive(InputAction)]
 #[action_output(bool)]
@@ -201,7 +201,7 @@ pub fn add_player_ctx(add: On<Add<PlayerCtx>>, mut commands: Commands) {
             Action::<Sprint>::new()
             Bindings [Binding(KeyCode::ShiftLeft) -- Binding(GamepadButton::LeftTrigger)]
             --
-            Action::<Attack>::new()
+            Action::<AttackInput>::new()
             Bindings [Binding(MouseButton::Left) -- Binding(GamepadButton::North)]
             --
             Action::<Pause>::new()

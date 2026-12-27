@@ -34,7 +34,7 @@ fn tick_fury(time: Res<Time<Real>>, mut stats: Query<&mut Stats>) {
 }
 
 /// `Fire` repeats while Attack is held, so holding and tapping both chain swings.
-fn buffer_attack(_: On<Fire<Attack>>, mut buffer: ResMut<InputBuffer>) {
+fn buffer_attack(_: On<Fire<AttackInput>>, mut buffer: ResMut<InputBuffer>) {
     buffer.buffer_attack();
 }
 

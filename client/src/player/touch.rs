@@ -2,7 +2,7 @@ use bevy::{input::InputSystems, prelude::*, window::PrimaryWindow};
 use bevy_enhanced_input::prelude::*;
 
 use crate::models::combat::Stats;
-use crate::models::{Attack, Jump, Navigate, Player, PlayerCtx, SceneCamera, Screen};
+use crate::models::{AttackInput, Jump, Navigate, Player, PlayerCtx, SceneCamera, Screen};
 use crate::ui::{Modal, NewModal, colors, fonts, size};
 
 #[derive(Resource, Default)]
@@ -220,7 +220,7 @@ fn touch_input(
     mut actions: Query<(
         &mut ActionMock,
         Has<Action<Navigate>>,
-        Has<Action<Attack>>,
+        Has<Action<AttackInput>>,
         Has<Action<Jump>>,
     )>,
     mut camera: Query<&mut Transform, With<SceneCamera>>,

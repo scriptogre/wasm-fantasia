@@ -1,12 +1,12 @@
 use super::*;
 use game_core::{
-    combat::{AttackArea, SLAM_FURY, defaults},
+    combat::{Attack, AttackArea, SLAM_FURY, defaults},
     fury, weapons,
 };
 
 #[derive(Clone, Copy, PartialEq)]
 enum Topic {
-    Strike(weapons::Attack),
+    Strike(Attack),
     Slam,
     Crit,
     Fury,
