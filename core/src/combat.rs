@@ -254,31 +254,34 @@ pub mod effect_types {
     pub const STACKING_DAMAGE: u8 = 0;
 }
 
-/// Per-action feedback configuration, computed by rules.
-#[derive(Debug, Clone, Default)]
+/// How one hit looks, sounds and feels. Each attack chooses its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HitFeedback {
+    /// Adds a thud and keeps more hit stop at high attack speed.
     pub heavy: bool,
+    /// Impact sound speed. Lower is deeper.
+    pub pitch: f32,
     pub hit_stop_duration: f32,
     pub shake_intensity: f32,
     pub flash_duration: f32,
     pub rumble_strong: f32,
     pub rumble_weak: f32,
+    /// Milliseconds.
     pub rumble_duration: f32,
 }
 
 impl HitFeedback {
-    /// Standard melee hit feedback values.
-    pub fn standard(heavy: bool) -> Self {
-        Self {
-            heavy,
-            hit_stop_duration: if heavy { 0.09 } else { 0.045 },
-            shake_intensity: if heavy { 0.42 } else { 0.18 },
-            flash_duration: if heavy { 0.15 } else { 0.08 },
-            rumble_strong: if heavy { 0.65 } else { 0.35 },
-            rumble_weak: 0.21,
-            rumble_duration: 60.0,
-        }
-    }
+    /// Slams, and light attacks that crit.
+    pub const HEAVY: Self = Self {
+        heavy: true,
+        pitch: 1.0,
+        hit_stop_duration: 0.09,
+        shake_intensity: 0.42,
+        flash_duration: 0.15,
+        rumble_strong: 0.65,
+        rumble_weak: 0.21,
+        rumble_duration: 60.0,
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -336,7 +339,7 @@ pub struct Hit {
     pub damage: f32,
     pub force: Vec3,
     pub is_crit: bool,
-    pub heavy: bool,
+    pub feedback: HitFeedback,
 }
 
 /// Absolute values after applying the attacker's stats.
@@ -347,7 +350,7 @@ struct Impact {
     damage: f32,
     knockback: f32,
     launch: f32,
-    heavy: bool,
+    feedback: HitFeedback,
 }
 
 impl Attacker {
@@ -359,7 +362,7 @@ impl Attacker {
             damage: self.damage * power * if charged { 2.0 } else { 1.0 },
             knockback: ground_pound::KNOCKBACK,
             launch,
-            heavy: true,
+            feedback: HitFeedback::HEAVY,
         };
         match strike {
             Strike::Weapon(attack) => Impact {
@@ -369,7 +372,7 @@ impl Attacker {
                 damage: self.damage * attack.damage,
                 knockback: self.knockback * attack.knockback,
                 launch: attack.launch,
-                heavy: attack.heavy,
+                feedback: attack.feedback,
             },
             Strike::Slam => slam(
                 ground_pound::RADIUS,
@@ -394,6 +397,11 @@ impl Attacker {
         let impact = self.compute_impact(strike, charged);
         let is_crit = crate::rng::roll_attack(self.sequence) < self.crit_chance;
         let multiplier = if is_crit { self.crit_multiplier } else { 1.0 };
+        let feedback = if is_crit && !impact.feedback.heavy {
+            HitFeedback::HEAVY
+        } else {
+            impact.feedback
+        };
         let mut hits = Vec::new();
         for (target, position, health) in targets {
             let delta = position - self.origin;
@@ -417,7 +425,7 @@ impl Attacker {
                         impact.launch,
                     ),
                     is_crit,
-                    heavy: impact.heavy || is_crit,
+                    feedback,
                 },
             ));
             *fury = fury::on_hit(fury.stacks, is_crit);

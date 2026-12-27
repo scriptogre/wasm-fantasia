@@ -39,16 +39,18 @@ fn punch_sound(
     let vol_variation = rng.random_range(0.85..1.15);
     let volume = Volume::Linear(base_vol * vol_variation);
 
+    let pitch = f64::from(on.feedback.pitch);
     cmds.spawn((
         SamplePlayer::new(sources.punch.clone()).with_volume(volume),
-        RandomPitch::new(0.08), // ±8% pitch variation
+        RandomPitch(pitch * 0.92..pitch * 1.08), // ±8% pitch variation
     ));
 
     // A second body under heavy hits
     if on.feedback.heavy {
         let thud = sources.sprint_steps.pick(&mut rng);
-        cmds.spawn(
+        cmds.spawn((
             SamplePlayer::new(thud.clone()).with_volume(Volume::Linear(base_vol * 1.6)),
-        );
+            PlaybackSettings::default().with_speed(pitch),
+        ));
     }
 }

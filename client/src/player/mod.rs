@@ -67,6 +67,7 @@ pub fn plugin(app: &mut App) {
             Update,
             (
                 animating.in_set(TnuaUserControlsSystems),
+                spin_model,
                 animate_remote_players.in_set(PostPhysicsAppSystems::PlayAnimations),
                 sync_debug_colliders,
             )
@@ -195,7 +196,7 @@ pub fn spawn_player(
         ))
         // spawn character mesh as child to adjust mesh position relative to the player origin
         .with_children(|parent| {
-            let mut e = parent.spawn((Transform::from_xyz(0.0, -1.0, 0.0), mesh));
+            let mut e = parent.spawn((PlayerModel, Transform::from_xyz(0.0, -1.0, 0.0), mesh));
             e.observe(prepare_animations);
 
             let collider_mesh = meshes.add(Capsule3d::new(

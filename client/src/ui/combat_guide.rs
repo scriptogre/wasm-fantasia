@@ -24,7 +24,7 @@ impl Topic {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::Strike(a) if a.heavy => "impact",
+            Self::Strike(a) if a.feedback.heavy => "impact",
             Self::Strike(_) => "melee",
             Self::Slam => "slam",
             Self::Crit => "crit",

@@ -94,6 +94,15 @@ impl AttackState {
         }
     }
 
+    /// Body turn in radians. It speeds up and completes as the hit lands.
+    pub fn spin_angle(&self) -> f32 {
+        if !self.in_windup() {
+            return 0.0;
+        }
+        let windup = self.progress() / HIT_FRACTION;
+        self.get_attack().spin * std::f32::consts::TAU * windup * windup
+    }
+
     pub fn start_attack(&mut self, target: Option<Entity>) {
         self.attack_count += 1;
         self.target = target;
@@ -126,6 +135,21 @@ mod tests {
                 assert!(!state.advance(0.002, speed));
                 assert!(!state.is_attacking());
             }
+        }
+    }
+
+    #[test]
+    fn finisher_completes_its_spin_as_the_hit_lands() {
+        let mut state = AttackState::default();
+        for spins in [false, false, true] {
+            state.start_attack(None);
+            assert_eq!(state.spin_angle(), 0.0);
+            let before_contact = state.time_to_hit() - 0.001;
+            assert!(!state.advance(before_contact, 1.0));
+            assert_eq!(state.spin_angle() > 6.0, spins);
+            assert!(state.advance(0.002, 1.0));
+            assert_eq!(state.spin_angle(), 0.0);
+            state.advance(1.0, 1.0);
         }
     }
 

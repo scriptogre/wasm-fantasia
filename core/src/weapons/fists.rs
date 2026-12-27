@@ -1,4 +1,4 @@
-use super::{Attack, AttackAnimation, Direction, Targets, Trail};
+use super::{Attack, AttackAnimation, Direction, HitFeedback, Targets, Trail};
 
 pub const NAME: &str = "Fists";
 pub const COMBO: [Attack; 3] = [JAB, CROSS, FINISHER];
@@ -8,6 +8,7 @@ pub const LUNGE_SPEED: f32 = 40.0;
 pub const HIT_FRACTION: f32 = 0.35;
 pub const IMPACT_SOUND: &str = "audio/sfx/punch.wav";
 
+/// Quick and light: a narrow, straight trail and a high snap.
 const JAB: Attack = Attack {
     name: "Jab",
     damage: 1.0,
@@ -15,22 +16,45 @@ const JAB: Attack = Attack {
     targets: Targets::Arc,
     direction: Direction::Outward,
     animation: AttackAnimation::PunchJab,
-    trail: Trail::Arc { tilt: 0.12 },
-    trail_duration: 0.14,
+    spin: 0.0,
+    trail: Trail::Arc { tilt: 0.12, width: 0.35 },
+    trail_duration: 0.12,
     duration: 0.38,
     clip_contact: 0.55,
     reach: 1.0,
     launch: 3.0,
-    heavy: false,
+    feedback: HitFeedback {
+        heavy: false,
+        pitch: 1.15,
+        hit_stop_duration: 0.03,
+        shake_intensity: 0.10,
+        flash_duration: 0.06,
+        rumble_strong: 0.20,
+        rumble_weak: 0.30,
+        rumble_duration: 45.0,
+    },
 };
 
+/// Firmer: a wide, slanted trail, a lower smack and a longer bite.
 const CROSS: Attack = Attack {
     name: "Cross",
     animation: AttackAnimation::PunchCross,
-    trail: Trail::Arc { tilt: -0.12 },
+    trail: Trail::Arc { tilt: -0.38, width: 0.8 },
+    trail_duration: 0.16,
+    feedback: HitFeedback {
+        heavy: false,
+        pitch: 0.95,
+        hit_stop_duration: 0.055,
+        shake_intensity: 0.20,
+        flash_duration: 0.09,
+        rumble_strong: 0.40,
+        rumble_weak: 0.20,
+        rumble_duration: 70.0,
+    },
     ..JAB
 };
 
+/// Whip around once, freeze the whole crowd on contact, then blast it outward.
 // TODO: Connect the finisher's radial launch to enemy collisions.
 const FINISHER: Attack = Attack {
     name: "Finisher",
@@ -39,13 +63,23 @@ const FINISHER: Attack = Attack {
     targets: Targets::Nearby,
     direction: Direction::Outward,
     animation: AttackAnimation::MeleeHook,
-    trail: Trail::Ring,
-    trail_duration: 0.22,
+    spin: 1.0,
+    trail: Trail::Ring { height: 2.5 },
+    trail_duration: 0.32,
     duration: 0.50,
     clip_contact: 0.50,
     reach: 1.15,
     launch: 5.5,
-    heavy: true,
+    feedback: HitFeedback {
+        heavy: true,
+        pitch: 0.72,
+        hit_stop_duration: 0.11,
+        shake_intensity: 0.42,
+        flash_duration: 0.18,
+        rumble_strong: 0.90,
+        rumble_weak: 0.40,
+        rumble_duration: 160.0,
+    },
 };
 
 pub fn get_attack(sequence: u32) -> Attack {

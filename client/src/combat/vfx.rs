@@ -217,11 +217,11 @@ fn on_attack_trail(
 
     let Ok((tf, attack)) = transforms.get(on.attacker) else { return };
     let swing = attack.get_attack();
-    let (mesh, material, tilt) = match swing.trail {
-        Trail::Ring => (&assets.ring, &assets.hook, 0.0),
-        Trail::Arc { tilt } => (&assets.mesh, &assets.material, tilt),
+    let (mesh, material, tilt, width, height) = match swing.trail {
+        Trail::Ring { height } => (&assets.ring, &assets.hook, 0.0, 1.0, height),
+        Trail::Arc { tilt, width } => (&assets.mesh, &assets.material, tilt, width, 1.0),
     };
-    let end_scale = Vec3::new(swing.reach, 1.0, swing.reach);
+    let end_scale = Vec3::new(swing.reach * width, height, swing.reach);
     let start_scale = end_scale * Vec3::new(0.4, 1.0, 0.4);
     commands.spawn((
         DespawnOnExit(InRun),
@@ -255,7 +255,7 @@ fn tick_phantom_fist(
 
         let eased = 1.0 - (1.0 - t).powi(3);
         transform.scale = slash.start_scale.lerp(slash.end_scale, eased);
-        transform.scale.y = 1.0 - t;
+        transform.scale.y *= 1.0 - t;
     }
 }
 

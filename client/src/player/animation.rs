@@ -33,6 +33,22 @@ pub struct AttackAnimationState {
     pub last_attack_count: u32,
 }
 
+/// The visible model under the local player.
+#[derive(Component)]
+pub struct PlayerModel;
+
+/// Turn only the model. Physics, aim and the network keep the true facing.
+pub fn spin_model(
+    players: Query<&AttackState>,
+    mut models: Query<(&ChildOf, &mut Transform), With<PlayerModel>>,
+) {
+    for (player, mut transform) in &mut models {
+        if let Ok(attack) = players.get(player.parent()) {
+            transform.rotation = Quat::from_rotation_y(attack.spin_angle());
+        }
+    }
+}
+
 /// Recursively find the first entity with AnimationPlayer in a subtree.
 pub fn find_animation_player_descendant(
     entity: Entity,

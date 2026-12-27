@@ -62,7 +62,7 @@ fn on_hit_stop(
         .map(|s| s.get(&Stat::AttackSpeed))
         .unwrap_or(1.0);
     let base_reduction = ((attack_speed - 1.0) * 0.5).clamp(0.0, 0.8);
-    let speed_reduction = if event.is_crit {
+    let speed_reduction = if event.feedback.heavy {
         base_reduction * 0.5
     } else {
         base_reduction

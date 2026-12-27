@@ -1,4 +1,4 @@
-use crate::combat::{Direction, Targets};
+use crate::combat::{Direction, HitFeedback, Targets};
 
 mod fists;
 
@@ -15,6 +15,8 @@ pub struct Attack {
     pub targets: Targets,
     pub direction: Direction,
     pub animation: AttackAnimation,
+    /// Full turns of the body during the windup. Negative turns the other way.
+    pub spin: f32,
     pub trail: Trail,
     pub trail_duration: f32,
     pub duration: f32,
@@ -22,13 +24,14 @@ pub struct Attack {
     pub clip_contact: f32,
     pub reach: f32,
     pub launch: f32,
-    pub heavy: bool,
+    pub feedback: HitFeedback,
 }
 
+/// Width and height scale the shared trail meshes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Trail {
-    Arc { tilt: f32 },
-    Ring,
+    Arc { tilt: f32, width: f32 },
+    Ring { height: f32 },
 }
 
 /// Multiplayer clip IDs. Zero means no attack.
