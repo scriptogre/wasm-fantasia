@@ -9,6 +9,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins((
         models::plugin,
         scene::plugin,
+        rendering::glow::plugin,
         player::plugin,
         combat::plugin,
         postfx::plugin,
