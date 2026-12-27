@@ -1,7 +1,4 @@
-use game_core::{
-    fury,
-    runtime::{Combatant, Hit, Intent, ScriptEngine},
-};
+use game_core::fury;
 use std::{cell::RefCell, hint::black_box};
 use wasm_component_layer::*;
 
@@ -71,7 +68,6 @@ impl ComponentHost {
 thread_local! {
     static COMPONENT_BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static COMPONENT: RefCell<Option<ComponentHost>> = const { RefCell::new(None) };
-    static RUNE: RefCell<Option<ScriptEngine>> = const { RefCell::new(None) };
     static LAST: RefCell<[u64; 3]> = const { RefCell::new([0; 3]) };
 }
 
@@ -98,72 +94,8 @@ pub extern "C" fn load_component() {
     });
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn setup_rune() {
-    RUNE.with(|engine| {
-        *engine.borrow_mut() =
-            Some(ScriptEngine::new(include_str!("../fixtures/stacking.rune")).unwrap())
-    });
-}
-
-fn combatant(stacks: i64) -> Combatant {
-    Combatant {
-        id: 1,
-        pos_x: 0.0,
-        pos_y: 0.0,
-        pos_z: 0.0,
-        dir_x: 0.0,
-        dir_z: 1.0,
-        health: 100.0,
-        max_health: 100.0,
-        attack_damage: 25.0,
-        crit_chance: 0.2,
-        crit_multiplier: 2.5,
-        knockback_force: 6.0,
-        attack_range: 3.6,
-        attack_arc: 150.0,
-        attack_speed: 1.0,
-        fury_stacks: stacks,
-        attack_speed_bonus: 0.0,
-        cooldown_ready: true,
-        speed: 1.0,
-    }
-}
-
 pub fn evaluate(backend: u32, stacks: i64, is_crit: bool) -> [u64; 3] {
     match backend {
-        0 => RUNE.with(|engine| {
-            let (_, intents, effects) = engine
-                .borrow()
-                .as_ref()
-                .unwrap()
-                .call_hit_hook(
-                    "on_hit",
-                    combatant(stacks),
-                    combatant(0),
-                    Hit {
-                        damage: 25.0,
-                        knockback: 6.0,
-                        is_crit,
-                    },
-                    0.5,
-                )
-                .unwrap();
-            assert!(effects.is_empty());
-            let [
-                Intent::StatSet { value: stacks, .. },
-                Intent::StatSet { value: bonus, .. },
-                Intent::BuffAdded { duration, .. },
-            ] = intents.as_slice()
-            else {
-                panic!("Wrong Rune outputs")
-            };
-            [
-                *stacks as u64,
-                (*duration * 1_000_000.0) as u64,
-                (*bonus * 100.0).round() as u64,
-            ]
-        }),
         1 => COMPONENT.with(|host| host.borrow_mut().as_mut().unwrap().hit(stacks, is_crit)),
         #[cfg(feature = "browser")]
         2 => {
@@ -173,7 +105,7 @@ pub fn evaluate(backend: u32, stacks: i64, is_crit: bool) -> [u64; 3] {
             }
             output
         }
-        3 => {
+        0 => {
             let state = fury::on_hit(stacks, is_crit);
             [
                 state.stacks as u64,
@@ -208,24 +140,6 @@ pub extern "C" fn benchmark(backend: u32, repetitions: u32, seed: u32) -> u64 {
 pub fn evaluate_batch(backend: u32, stacks: i64, len: u32, seed: u32) -> [u64; 3] {
     let flags: Vec<bool> = (0..len).map(|i| seed.wrapping_add(i) % 5 == 0).collect();
     match backend {
-        0 => {
-            let state = fury::elapse(
-                fury::Fury {
-                    stacks,
-                    remaining_micros: 1_000_000,
-                },
-                0,
-            );
-            let mut result = [
-                state.stacks as u64,
-                state.remaining_micros,
-                fury::bonus_percent(state.stacks) as u64,
-            ];
-            for critical in flags {
-                result = evaluate(0, result[0] as i64, critical);
-            }
-            result
-        }
         1 => COMPONENT.with(|host| host.borrow_mut().as_mut().unwrap().hits(stacks, &flags)),
         #[cfg(feature = "browser")]
         2 => {
@@ -235,7 +149,7 @@ pub fn evaluate_batch(backend: u32, stacks: i64, len: u32, seed: u32) -> [u64; 3
             }
             output
         }
-        3 => {
+        0 => {
             let mut state = fury::elapse(
                 fury::Fury {
                     stacks,
@@ -291,14 +205,14 @@ pub fn verify_component(_ctx: &spacetimedb::ReducerContext, bytes: Vec<u8>) {
         (i64::MIN, false),
         (i64::MAX, true),
     ] {
-        assert_eq!(plugin.hit(stacks, is_crit), evaluate(3, stacks, is_crit));
+        assert_eq!(plugin.hit(stacks, is_crit), evaluate(0, stacks, is_crit));
     }
     for length in [0, 1, 8, 64] {
         let flags: Vec<bool> = (0..length).map(|i| (17 + i) % 5 == 0).collect();
         for stacks in [0, 5, 12] {
             assert_eq!(
                 plugin.hits(stacks, &flags),
-                evaluate_batch(3, stacks, length, 17)
+                evaluate_batch(0, stacks, length, 17)
             );
         }
     }
