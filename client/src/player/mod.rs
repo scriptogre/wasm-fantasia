@@ -40,10 +40,12 @@ pub struct AirActionSlots {
 
 mod animation;
 pub mod control;
+mod gauntlets;
 mod sound;
 pub mod touch;
 
 pub use animation::*;
+use gauntlets::{dress_fighter, fist_light};
 
 /// This plugin handles player related stuff like movement, shooting
 /// Player logic is only active during the State `Screen::Playing`
@@ -53,6 +55,7 @@ pub fn plugin(app: &mut App) {
         TnuaAvian3dPlugin::new(FixedUpdate),
         TnuaAirActionsPlugin::<AirActionSlots>::new(FixedUpdate),
         control::plugin,
+        gauntlets::plugin,
         sound::plugin,
         touch::plugin,
     ));
@@ -67,7 +70,7 @@ pub fn plugin(app: &mut App) {
             Update,
             (
                 animating.in_set(TnuaUserControlsSystems),
-                spin_model,
+                pose_model,
                 animate_remote_players.in_set(PostPhysicsAppSystems::PlayAnimations),
                 sync_debug_colliders,
             )
@@ -196,8 +199,13 @@ pub fn spawn_player(
         ))
         // spawn character mesh as child to adjust mesh position relative to the player origin
         .with_children(|parent| {
-            let mut e = parent.spawn((PlayerModel, Transform::from_xyz(0.0, -1.0, 0.0), mesh));
-            e.observe(prepare_animations);
+            let mut e = parent.spawn((
+                PlayerModel,
+                Transform::from_translation(MODEL_OFFSET),
+                mesh,
+            ));
+            e.observe(prepare_animations).observe(dress_fighter);
+            parent.spawn(fist_light());
 
             let collider_mesh = meshes.add(Capsule3d::new(
                 cfg.player.hitbox.radius,
@@ -285,8 +293,10 @@ fn on_remote_player_added(
 
     let scene = WorldAssetRoot(gltf.scenes[0].clone());
     commands.entity(entity).with_children(|parent| {
-        let mut child = parent.spawn((Transform::from_xyz(0.0, -1.0, 0.0), scene));
-        child.observe(prepare_remote_player_scene);
+        let mut child = parent.spawn((Transform::from_translation(MODEL_OFFSET), scene));
+        child
+            .observe(prepare_remote_player_scene)
+            .observe(dress_fighter);
 
         // Debug collider visualization (toggled by sync_debug_colliders)
         let collider_mesh = meshes.add(Capsule3d::new(

@@ -10,7 +10,7 @@
     ),
     player:(
         spawn_pos: (0.0, 1.5, 0.0),
-        zoom: (4.0, 16.0),  // More zoomed out for better combat visibility
+        zoom: (4.0, 12.0),  // Play starts halfway: close enough to read each blow, wide enough for the next row
         movement: (
             speed: 6.5,
             sprint_factor: 1.65,

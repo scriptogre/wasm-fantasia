@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 
-use crate::models::{Player, SceneCamera, Screen, Settings};
+use crate::combat::{AttackState, ScreenShake};
+use crate::models::{Player, SceneCamera, Screen, Session, Settings};
 use crate::player::control::Sprinting;
 
 pub fn plugin(app: &mut App) {
@@ -32,18 +33,37 @@ fn ease_camera_follow(
     camera.translation += *eased - player.translation;
 }
 
+/// Degrees the lens tightens while a heavy strike coils, and kicks out on impact.
+const COIL_ZOOM: f32 = 7.0;
+const IMPACT_KICK: f32 = 9.0;
+
 fn dynamic_fov(
     time: Res<Time>,
     settings: Res<Settings>,
-    player: Query<Has<Sprinting>, With<Player>>,
+    session: Res<Session>,
+    shake: Res<ScreenShake>,
+    player: Query<(Has<Sprinting>, &AttackState), With<Player>>,
+    mut eased: Local<Option<f32>>,
     mut camera: Query<&mut Projection, With<SceneCamera>>,
 ) {
-    let Ok(mut projection) = camera.single_mut() else {
+    let (Ok(mut projection), Ok((sprinting, attack))) = (camera.single_mut(), player.single())
+    else {
         return;
     };
-    if let Projection::Perspective(perspective) = &mut *projection {
-        let sprinting = player.single().unwrap_or(false);
-        let target = (settings.fov + if sprinting { 5.0 } else { 0.0 }).to_radians();
-        perspective.fov += (target - perspective.fov) * (1.0 - (-10.0 * time.delta_secs()).exp());
-    }
+    let Projection::Perspective(perspective) = &mut *projection else {
+        return;
+    };
+    let coiling = attack.in_windup() && attack.get_attack().feedback.heavy;
+    let (coil, kick) = if session.screen_shake {
+        (
+            if coiling { COIL_ZOOM } else { 0.0 },
+            IMPACT_KICK * shake.energy(),
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let target = settings.fov + if sprinting { 5.0 } else { 0.0 } - coil;
+    let fov = eased.get_or_insert(target);
+    *fov += (target - *fov) * (1.0 - (-10.0 * time.delta_secs()).exp());
+    perspective.fov = (*fov + kick).to_radians();
 }
