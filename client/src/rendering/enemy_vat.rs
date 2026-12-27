@@ -12,6 +12,7 @@ use bevy_open_vat::{data::VatInstanceData, material::VatStandardMaterial};
 use crate::asset_loading::Models;
 use crate::models::combat::{Enemy, EnemyBehavior, EnemyType};
 
+use super::glow::Looks;
 use super::mesh_simplify::simplify_indices;
 
 /// Visual offset baked into the mesh child entity's transform.
@@ -39,6 +40,14 @@ const LOD_VISIBILITY_RANGES: &[VisibilityRange] = &[
         use_aabb: false,
     },
 ];
+
+/// A visible enemy mesh and its rest pose. Recoil bends the mesh away from it.
+#[derive(Component)]
+pub(crate) struct EnemyMesh(pub Transform);
+
+/// A soft disc on the floor. It is far cheaper than casting a real shadow.
+#[derive(Component)]
+pub(crate) struct ContactShadow;
 
 #[derive(Resource)]
 pub(crate) struct VatEnemyState {
@@ -83,15 +92,19 @@ pub(crate) fn initialize_vat_enemy_resources(
         })
         .collect();
     let material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.816, 0.125, 0.125),
+        base_color: Color::srgb(0.76, 0.05, 0.09),
+        // A faint inner glow keeps silhouettes readable in shade.
+        emissive: LinearRgba::rgb(0.055, 0.002, 0.005),
+        perceptual_roughness: 0.38,
         opaque_render_method: OpaqueRendererMethod::Forward,
         ..default()
     });
     let flash_material = vat_materials.add(ExtendedMaterial {
         base: StandardMaterial {
-            base_color: crate::ui::colors::NEUTRAL200,
+            // Molten orange. Only the fighter is pale.
+            base_color: Color::srgb(1.0, 0.42, 0.12),
             opaque_render_method: OpaqueRendererMethod::Forward,
-            emissive: LinearRgba::new(2.0, 1.8, 1.5, 1.0),
+            emissive: LinearRgba::rgb(2.4, 0.70, 0.08),
             ..default()
         },
         extension: OpenVatExtension {
@@ -152,6 +165,7 @@ pub(crate) fn attach_enemy_meshes(
     mut commands: Commands,
     state: Res<VatEnemyState>,
     models: Res<Models>,
+    looks: Res<Looks>,
     enemies: Query<(Entity, &EnemyBehavior, &EnemyType), (With<Enemy>, Without<VatAnimator>)>,
 ) {
     for (entity, behavior, kind) in &enemies {
@@ -168,8 +182,14 @@ pub(crate) fn attach_enemy_meshes(
             .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>()
             .insert((animator, InheritedVisibility::default()))
             .with_children(|parent| {
+                parent.spawn((
+                    ContactShadow,
+                    looks.shadow.clone(),
+                    Transform::from_scale(Vec3::ZERO),
+                ));
                 for (mesh, range) in state.meshes.iter().zip(LOD_VISIBILITY_RANGES) {
                     parent.spawn((
+                        EnemyMesh(transform),
                         transform,
                         Mesh3d(mesh.clone()),
                         MeshMaterial3d(state.material.clone()),

@@ -375,7 +375,7 @@ pub(super) fn drain_db_events(
                     } else {
                         commands
                             .entity(entity)
-                            .try_insert(Dying::launch(Vec3::ZERO, true));
+                            .try_insert(Dying::launch(Vec3::ZERO, 0.0, true));
                     }
                 }
             }

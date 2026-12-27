@@ -7,10 +7,6 @@ use bevy_enhanced_input::prelude::Fire;
 use bevy_tnua::prelude::TnuaController;
 use game_core::combat::{Attacker, Strike, defaults};
 
-/// Visual constants for attack effects
-pub const VFX_RANGE: f32 = defaults::ATTACK_RANGE;
-pub const VFX_ARC_DEGREES: f32 = defaults::ATTACK_ARC;
-
 pub fn plugin(app: &mut App) {
     app.add_observer(buffer_attack)
         .add_observer(on_attack_hit)
@@ -43,6 +39,7 @@ fn start_buffered_attack(
     mut buffer: ResMut<InputBuffer>,
     mut players: Query<
         (
+            Entity,
             &mut AttackState,
             &mut Transform,
             &TnuaController<ControlScheme>,
@@ -54,11 +51,12 @@ fn start_buffered_attack(
         ),
     >,
     enemies: Query<(Entity, &Transform), LiveEnemy>,
+    mut commands: Commands,
 ) {
     if buffer.attack.is_none() {
         return;
     }
-    let Ok((mut attack, mut transform, controller)) = players.single_mut() else {
+    let Ok((attacker, mut attack, mut transform, controller)) = players.single_mut() else {
         return;
     };
     if attack.is_attacking() || controller.basis_memory.standing_on_entity().is_none() {
@@ -76,6 +74,7 @@ fn start_buffered_attack(
         transform.look_at(aim, Vec3::Y);
     }
     attack.start_attack(target);
+    commands.trigger(SwingStarted { attacker });
 }
 
 /// Tick attack state timers and trigger hits based on time (not animation events).
@@ -106,7 +105,7 @@ fn on_attack_hit(
 ) {
     if let Ok(player) = players.get_mut(trigger.attacker) {
         let origin = player.1.translation;
-        let strike = Strike::Weapon(player.3.get_attack());
+        let strike = Strike::Weapon(player.3.get_step());
         predict_attack(player, origin, strike, &enemies, &mut commands);
     }
 }
@@ -160,6 +159,7 @@ fn predict_attack(
             force: hit.force,
             is_crit: hit.is_crit,
             feedback: hit.feedback,
+            delay: hit.delay,
         });
     }
 }
@@ -257,32 +257,31 @@ mod tests {
             Health::new(500.0),
         ));
 
-        for power in [1.0, 2.5] {
-            world
-                .get_mut::<AttackState>(attacker)
-                .unwrap()
-                .start_attack(None);
+        let knockback = defaults::KNOCKBACK;
+        for (damage, lift, power) in [(20.0, 3.0, 1.0), (25.0, 8.0, 2.5)] {
+            let mut state = world.get_mut::<AttackState>(attacker).unwrap();
+            state.start_attack(None);
             world.trigger(AttackIntent { attacker });
             world.flush();
             let hits = std::mem::take(&mut world.resource_mut::<Hits>().0);
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].target, front);
-            assert_eq!(hits[0].damage, 25.0 * power);
-            assert_eq!(hits[0].force, Vec3::new(0.0, 3.0, -6.0 * power));
+            assert_eq!(hits[0].damage, damage * power);
+            let push = knockback * power * 0.35;
+            assert_eq!(hits[0].force, Vec3::new(0.0, lift, -push));
         }
 
-        world
-            .get_mut::<AttackState>(attacker)
-            .unwrap()
-            .start_attack(None);
+        let mut state = world.get_mut::<AttackState>(attacker).unwrap();
+        state.start_attack(None);
         world.trigger(AttackIntent { attacker });
         world.flush();
         let hits = std::mem::take(&mut world.resource_mut::<Hits>().0);
         assert_eq!(hits.len(), 2);
         let hit = |id| hits.iter().find(|h| h.target == id).unwrap();
-        assert_eq!(hit(front).damage, 50.0);
+        assert_eq!(hit(front).damage, 25.0 * 2.4);
         assert_eq!(hit(back).damage, 30.0);
-        assert_eq!(hit(back).force, Vec3::new(0.0, 5.5, 9.6));
+        let push = knockback * 2.6;
+        assert_eq!(hit(back).force, Vec3::new(0.0, 6.0, push));
         assert_eq!(world.get::<Stats>(attacker).unwrap().fury.stacks, 6);
 
         world

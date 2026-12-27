@@ -53,11 +53,13 @@ pub mod colors {
     pub const NEUTRAL10: Color = Color::oklcha(0.998, 0.0, 0.0, 1.0);
     pub const NEUTRAL100: Color = Color::oklcha(0.970, 0.0, 0.0, 1.0);
     pub const NEUTRAL200: Color = Color::oklcha(0.922, 0.0, 0.0, 1.0);
-    pub const NEUTRAL900: Color = Color::oklcha(0.205, 0.0, 0.0, 1.0);
-    pub const NEUTRAL920: Color = Color::oklcha(0.181, 0.0, 0.0, 1.0);
     pub const HEALTH_RED: Color = Color::srgb(0.816, 0.125, 0.125);
+    /// Arena floor
+    pub const SLATE: Color = Color::oklcha(0.270, 0.022, 268.0, 1.0);
+    /// The local fighter. Nothing else in the arena is this pale
+    pub const BONE: Color = Color::srgb(0.93, 0.90, 0.83);
     /// Near-black void used for ClearColor and fog
-    pub const VOID: Color = Color::oklcha(0.100, 0.0, 0.0, 1.0);
+    pub const VOID: Color = Color::oklcha(0.120, 0.018, 272.0, 1.0);
 }
 /// Colors for one interaction state
 #[derive(Component, Clone, Debug, Reflect)]

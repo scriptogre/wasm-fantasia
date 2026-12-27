@@ -1,12 +1,12 @@
 use super::*;
 use game_core::{
-    combat::{Attack, AttackArea, SLAM_FURY, defaults},
+    combat::{AttackArea, ComboStep, SLAM_FURY, defaults},
     fury, weapons,
 };
 
 #[derive(Clone, Copy, PartialEq)]
 enum Topic {
-    Strike(Attack),
+    Strike(ComboStep),
     Slam,
     Crit,
     Fury,
@@ -15,7 +15,7 @@ enum Topic {
 impl Topic {
     fn title(self) -> &'static str {
         match self {
-            Self::Strike(a) => a.name,
+            Self::Strike(step) => step.attack.name,
             Self::Slam => "Slam",
             Self::Crit => "Critical hit",
             Self::Fury => "Fury",
@@ -24,7 +24,7 @@ impl Topic {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::Strike(a) if a.hit.feedback.heavy => "impact",
+            Self::Strike(step) if step.attack.hit.feedback.heavy => "impact",
             Self::Strike(_) => "melee",
             Self::Slam => "slam",
             Self::Crit => "crit",
@@ -34,13 +34,20 @@ impl Topic {
 
     fn describe(self) -> String {
         match self {
-            Self::Strike(a) => {
+            Self::Strike(step) => {
+                let a = step.attack;
                 let area = match a.area {
                     AttackArea::Arc { .. } => "in front of you",
                     AttackArea::Circle { .. } => "around you",
                 };
+                let crash = step.collision.map_or(String::new(), |collision| {
+                    format!(
+                        " Launched enemies crash into the next rows for {}× damage.",
+                        collision.hit.damage_multiplier
+                    )
+                });
                 format!(
-                    "Hit enemies {area} for {}× damage and {}× knockback.",
+                    "Hit enemies {area} for {}× damage and {}× knockback.{crash}",
                     a.hit.damage_multiplier, a.hit.knockback.strength_multiplier
                 )
             }
@@ -333,8 +340,8 @@ fn populate_guide(
                 parent.spawn(label(
                     Props::new(title).font_size(15.0).color(colors::INK_SOFT),
                 ));
-                for attack in weapons::COMBO {
-                    parent.spawn(build_row(Topic::Strike(attack), selected.0));
+                for step in weapons::COMBO {
+                    parent.spawn(build_row(Topic::Strike(step), selected.0));
                 }
                 parent.spawn(build_row(Topic::Slam, selected.0));
                 parent.spawn(build_details(selected.0));

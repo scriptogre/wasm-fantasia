@@ -33,6 +33,33 @@ pub struct AttackAnimationState {
     pub last_attack_count: u32,
 }
 
+/// The visible model under the local player.
+#[derive(Component)]
+pub struct PlayerModel;
+
+/// From the player origin down to the model's feet.
+pub const MODEL_OFFSET: Vec3 = Vec3::new(0.0, -1.0, 0.0);
+/// Metres the body drives forward on contact.
+const DRIVE: f32 = 0.35;
+
+/// Throw the whole body into each strike. This moves only the model. Physics,
+/// aim and the network keep the true pose.
+pub fn pose_model(
+    players: Query<&AttackState>,
+    mut models: Query<(&ChildOf, &mut Transform), With<PlayerModel>>,
+) {
+    for (player, mut transform) in &mut models {
+        if let Ok(attack) = players.get(player.parent()) {
+            let motion = attack.get_attack().presentation.motion;
+            let thrust = attack.thrust();
+            transform.translation =
+                MODEL_OFFSET + Vec3::new(0.0, attack.hop_height(), -DRIVE * thrust);
+            transform.rotation = Quat::from_rotation_y(attack.spin_angle() + motion.twist * thrust)
+                * Quat::from_rotation_x(-motion.lean * thrust);
+        }
+    }
+}
+
 /// Recursively find the first entity with AnimationPlayer in a subtree.
 pub fn find_animation_player_descendant(
     entity: Entity,

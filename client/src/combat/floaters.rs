@@ -70,7 +70,7 @@ pub struct DamageNumber {
 pub const DAMAGE_COLOR: Color = crate::ui::colors::NEUTRAL10;
 pub const CRIT_COLOR: Color = AMBER;
 
-const DISPLAY_DURATION: f32 = 0.8;
+const DISPLAY_DURATION: f32 = 0.6;
 const POP_DURATION: f32 = 0.15;
 const HOLD_END: f32 = 0.4;
 const RISE_PIXELS: f32 = 80.0;
@@ -95,11 +95,12 @@ fn setup_glyph_cache(mut commands: Commands) {
     }
 }
 
-/// Solo numbers appear with the hit. Prediction shares the server's roll.
+/// Solo numbers appear with the hit. Prediction shares the server's roll. A
+/// kill needs no number, because the body flies off and shatters.
 fn on_predicted_damage_number(
     on: On<HitLanded>,
     mode: Res<GameMode>,
-    targets: Query<&Transform>,
+    targets: Query<&Transform, LiveEnemy>,
     mut commands: Commands,
 ) {
     if *mode == GameMode::Singleplayer

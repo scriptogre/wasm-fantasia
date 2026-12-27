@@ -46,10 +46,10 @@ fn resolve_attack(ctx: &ReducerContext, impact: Option<(Vec3, Strike)>) {
             return;
         }
         player.last_attack_time = now;
-        let swing = game_core::weapons::get_attack(player.attack_sequence);
+        let step = game_core::weapons::get_step(player.attack_sequence);
         (
             Vec3::new(player.x, player.y, player.z),
-            Strike::Weapon(swing),
+            Strike::Weapon(step),
         )
     };
     let attacker = Attacker {

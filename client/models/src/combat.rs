@@ -1,5 +1,8 @@
 use bevy::prelude::*;
-use game_core::{combat::Attack, weapons};
+use game_core::{
+    combat::{Attack, ComboStep},
+    weapons,
+};
 
 pub fn plugin(app: &mut App) {
     app.register_type::<Health>()
@@ -51,8 +54,12 @@ pub struct AttackState {
 }
 
 impl AttackState {
+    pub fn get_step(&self) -> ComboStep {
+        weapons::get_step(self.attack_count)
+    }
+
     pub fn get_attack(&self) -> Attack {
-        weapons::get_attack(self.attack_count)
+        self.get_step().attack
     }
 
     pub fn get_animation(&self) -> crate::Animation {
@@ -88,6 +95,38 @@ impl AttackState {
         }
     }
 
+    fn windup_progress(&self) -> f32 {
+        if self.in_windup() {
+            (1.0 - self.time_to_hit() / self.get_attack().timing.windup.as_secs_f32()).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Body turn in radians. It speeds up and completes as the hit lands.
+    pub fn spin_angle(&self) -> f32 {
+        let motion = self.get_attack().presentation.motion;
+        motion.spin * std::f32::consts::TAU * self.windup_progress().powi(2)
+    }
+
+    /// The body snaps forward on contact and eases back during recovery.
+    pub fn thrust(&self) -> f32 {
+        if !self.is_attacking() {
+            return 0.0;
+        }
+        if self.in_windup() {
+            self.windup_progress().powi(4)
+        } else {
+            (self.remaining / self.get_attack().timing.recovery.as_secs_f32()).powi(2)
+        }
+    }
+
+    /// Metres above the ground. The body lands as the hit does.
+    pub fn hop_height(&self) -> f32 {
+        let motion = self.get_attack().presentation.motion;
+        motion.hop * (self.windup_progress() * std::f32::consts::PI).sin()
+    }
+
     pub fn start_attack(&mut self, target: Option<Entity>) {
         self.attack_count += 1;
         self.target = target;
@@ -110,7 +149,7 @@ mod tests {
     fn hit_and_recovery_follow_swing_speed() {
         for speed in [1.0, 2.44] {
             let mut state = AttackState::default();
-            for (hit, duration) in [(0.133, 0.38), (0.133, 0.38), (0.175, 0.50)] {
+            for (hit, duration) in [(0.1224, 0.36), (0.144, 0.40), (0.276, 0.60)] {
                 state.start_attack(None);
                 let contact = state.get_attack().presentation.clip_contact;
                 assert!((state.clip_rate(1.0) * hit - contact).abs() < 0.0001);
@@ -124,6 +163,23 @@ mod tests {
                 assert!(!state.advance(0.002, speed));
                 assert!(!state.is_attacking());
             }
+        }
+    }
+
+    #[test]
+    fn finisher_completes_its_spin_as_the_hit_lands() {
+        let mut state = AttackState::default();
+        for spins in [false, false, true] {
+            state.start_attack(None);
+            assert_eq!(state.spin_angle(), 0.0);
+            let before_contact = state.time_to_hit() - 0.001;
+            assert!(!state.advance(before_contact, 1.0));
+            assert_eq!(state.spin_angle() > 6.0, spins);
+            assert!(state.thrust() > 0.95);
+            assert!(state.hop_height() < 0.05);
+            assert!(state.advance(0.002, 1.0));
+            assert_eq!(state.spin_angle(), 0.0);
+            state.advance(1.0, 1.0);
         }
     }
 
@@ -162,16 +218,18 @@ pub struct Enemy;
 #[derive(Component, Debug)]
 pub struct Dying {
     pub velocity: Vec3,
+    /// Negative while the body waits for the flight that knocks it down.
     pub elapsed: f32,
     pub confirmed: bool,
 }
 
 impl Dying {
-    pub fn launch(force: Vec3, confirmed: bool) -> Self {
-        let planar = (Vec3::new(force.x, 0.0, force.z) * 1.6).clamp_length_max(16.0);
+    pub fn launch(force: Vec3, delay: f32, confirmed: bool) -> Self {
+        let planar = force.with_y(0.0);
+        let speed = planar.length().clamp(7.0, 18.0);
         Self {
-            velocity: planar + Vec3::Y * (force.y + 5.0),
-            elapsed: 0.0,
+            velocity: planar.normalize_or_zero() * speed + Vec3::Y * (force.y + 2.0),
+            elapsed: -delay,
             confirmed,
         }
     }
@@ -250,6 +308,12 @@ use game_core::combat::HitFeedback;
 
 // ── Intent ──────────────────────────────────────────────────────────
 
+/// A swing left its rest pose. The hit follows at [`AttackIntent`].
+#[derive(Event, Clone, Debug)]
+pub struct SwingStarted {
+    pub attacker: Entity,
+}
+
 /// Intent: the attack's hit frame was reached.
 /// Resolved into [`DamageDealt`] + [`HitLanded`] per target.
 #[derive(Event, Clone, Debug)]
@@ -270,6 +334,8 @@ pub struct DamageDealt {
     pub force: Vec3,
     pub is_crit: bool,
     pub feedback: HitFeedback,
+    /// Seconds until the blow arrives. See [`game_core::combat::ResolvedHit::delay`].
+    pub delay: f32,
 }
 
 /// Cross-domain mutation: an entity died.
@@ -278,6 +344,13 @@ pub struct DamageDealt {
 pub struct Died {
     pub killer: Entity,
     pub entity: Entity,
+}
+
+/// A thrown body hit the ground and broke apart.
+#[derive(Event, Debug, Clone)]
+pub struct Shattered {
+    pub position: Vec3,
+    pub velocity: Vec3,
 }
 
 // ── Feedback ────────────────────────────────────────────────────────
@@ -292,6 +365,7 @@ pub struct HitLanded {
     pub source: Entity,
     pub target: Entity,
     pub damage: f32,
+    pub force: Vec3,
     pub is_crit: bool,
     pub feedback: HitFeedback,
 }

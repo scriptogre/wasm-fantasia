@@ -5,6 +5,7 @@ pub(crate) mod enemy;
 mod feedback;
 mod floaters;
 mod player;
+mod reaction;
 mod sound;
 pub(crate) mod targeting;
 mod vfx;
@@ -13,11 +14,10 @@ mod vfx;
 pub use crate::models::combat::{
     AttackIntent, AttackState, Combatant, DamageDealt, Died, Dying, Enemy, EnemyBehavior,
     GroundPoundImpact, Health, HitLanded, LandingImpact, LiveEnemy, PendingKnockback,
-    PlayerCombatant,
+    PlayerCombatant, Shattered, SwingStarted,
 };
 pub use feedback::*;
 pub use floaters::*;
-pub use player::{VFX_ARC_DEGREES, VFX_RANGE};
 
 pub fn plugin(app: &mut App) {
     app.add_plugins((
@@ -26,6 +26,7 @@ pub fn plugin(app: &mut App) {
         enemy::plugin,
         feedback::plugin,
         floaters::plugin,
+        reaction::plugin,
         vfx::plugin,
         targeting::plugin,
         sound::plugin,
