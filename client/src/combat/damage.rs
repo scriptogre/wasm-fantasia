@@ -1,5 +1,6 @@
 use super::*;
 use crate::player::ControlScheme;
+use bevy::transform::TransformSystems;
 use bevy_tnua::builtins::TnuaBuiltinKnockback;
 use bevy_tnua::prelude::{TnuaController, TnuaPipelineSystems, TnuaUserControlsSystems};
 use game_client_models::player::RemotePlayer;
@@ -32,10 +33,11 @@ pub fn plugin(app: &mut App) {
                 .before(TnuaPipelineSystems::Logic)
                 .run_if(in_state(Screen::Gameplay)),
         )
+        // Finish linking new enemy meshes in Update before a landing can remove them.
+        .add_systems(PostUpdate, tick_dying.before(TransformSystems::Propagate))
         .add_systems(
             Update,
             (
-                tick_dying,
                 land_incoming_hits,
                 sync_life_state
                     .run_if(in_state(Screen::Gameplay).or_else(in_state(Screen::GameOver))),
@@ -221,10 +223,36 @@ mod tests {
     use game_core::combat::KILL_GOAL;
 
     #[test]
-    fn keep_only_bodies_the_server_confirms() {
+    fn finish_linking_the_mesh_before_removing_a_body() {
+        use bevy_open_vat::{prelude::VatAnimator, system::link_vat_meshes};
+
         let mut app = App::new();
         app.init_resource::<Time>()
-            .add_systems(Update, tick_dying);
+            .add_plugins(plugin)
+            // Exercise the order where removal queues first and both commands flush together.
+            .add_systems(Update, link_vat_meshes.after_ignore_deferred(tick_dying));
+        let body = app
+            .world_mut()
+            .spawn((
+                Health::new(0.0),
+                Transform::default(),
+                Dying::launch(Vec3::ZERO, 0.0, true),
+                VatAnimator::new(default(), default(), default()),
+            ))
+            .id();
+        let mesh = app
+            .world_mut()
+            .spawn((ChildOf(body), MeshMaterial3d::<StandardMaterial>::default()))
+            .id();
+
+        app.update();
+        assert!(app.world().get_entity(mesh).is_err());
+    }
+
+    #[test]
+    fn keep_only_bodies_the_server_confirms() {
+        let mut app = App::new();
+        app.init_resource::<Time>().add_plugins(plugin);
         let mut spawn = |delay, confirmed| {
             app.world_mut()
                 .spawn((
