@@ -114,10 +114,6 @@ pub struct Attack;
 
 #[derive(InputAction)]
 #[action_output(bool)]
-pub struct SwitchWeapon;
-
-#[derive(InputAction)]
-#[action_output(bool)]
 pub struct Jump;
 
 #[derive(InputAction)]
@@ -207,9 +203,6 @@ pub fn add_player_ctx(add: On<Add<PlayerCtx>>, mut commands: Commands) {
             --
             Action::<Attack>::new()
             Bindings [Binding(MouseButton::Left) -- Binding(GamepadButton::North)]
-            --
-            Action::<SwitchWeapon>::new()
-            Bindings [Binding(KeyCode::KeyR) -- Binding(GamepadButton::West)]
             --
             Action::<Pause>::new()
             Bindings [Binding(KeyCode::KeyP)]

@@ -1,32 +1,8 @@
 use crate::combat::{Direction, Targets};
 
 mod fists;
-mod spear;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Weapon {
-    #[default]
-    Fists = 0,
-    Spear = 1,
-}
-
-impl Weapon {
-    pub fn from_id(id: u8) -> Option<Self> {
-        match id {
-            0 => Some(Self::Fists),
-            1 => Some(Self::Spear),
-            _ => None,
-        }
-    }
-
-    pub fn get_attack(self, sequence: u32) -> Attack {
-        match self {
-            Self::Fists => fists::get_attack(sequence),
-            Self::Spear => spear::get_attack(sequence),
-        }
-    }
-}
+pub use fists::get_attack;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attack {
@@ -47,7 +23,6 @@ pub struct Attack {
 pub enum Trail {
     Arc { tilt: f32 },
     Ring,
-    Thrust,
 }
 
 /// Multiplayer clip IDs. Zero means no attack.
@@ -59,6 +34,7 @@ pub enum AttackAnimation {
     MeleeHook = 3,
 }
 
+// TODO: Spear launches one enemy straight ahead.
 // TODO: Pull gathers enemies. Dash crosses the pack without resetting the combo.
 // TODO: Launched enemies hurt both bodies on collision. Domino passes the launch on.
 // TODO: Rebound sends the first enemy back to the attacker.

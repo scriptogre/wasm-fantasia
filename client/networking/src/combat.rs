@@ -23,7 +23,7 @@ pub fn send_attack_to_server(
     if let Ok((transform, player, attack)) = players.get(on.event().attacker) {
         // The dash outruns the 20 Hz relay. The server must judge the hit from here.
         super::sync::send_position(&conn, transform, player, Some(attack));
-        if let Err(e) = conn.conn.reducers.attack_hit(attack.attacking_with as u8) {
+        if let Err(e) = conn.conn.reducers.attack_hit() {
             warn!("Failed to send attack_hit: {:?}", e);
         }
     }

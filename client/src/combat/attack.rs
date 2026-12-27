@@ -4,8 +4,7 @@ use crate::player::ControlScheme;
 use crate::player::control::{GroundPoundImpact, GroundPoundState, InputBuffer};
 use crate::scripting::{EntityBehaviors, ScriptRegistryRes};
 use avian3d::prelude::LinearVelocity;
-use bevy_enhanced_input::prelude::{Fire, Start};
-use game_core::weapons::Weapon;
+use bevy_enhanced_input::prelude::Fire;
 use bevy_tnua::prelude::TnuaController;
 use game_core::combat::{Direction, HitFeedback, Targets, defaults, ground_pound};
 use game_core::runtime::types::Combatant as ScriptCombatant;
@@ -15,8 +14,7 @@ pub const VFX_RANGE: f32 = defaults::ATTACK_RANGE;
 pub const VFX_ARC_DEGREES: f32 = defaults::ATTACK_ARC;
 
 pub fn plugin(app: &mut App) {
-    app.add_observer(switch_weapon)
-        .add_observer(buffer_attack)
+    app.add_observer(buffer_attack)
         .add_observer(on_attack_hit)
         .add_observer(on_ground_pound_hit)
         .add_systems(Update, tick_fury.before(tick_attack_state))
@@ -35,16 +33,6 @@ fn tick_fury(time: Res<Time<Real>>, mut stats: Query<&mut Stats>) {
             stats.fury = game_core::fury::elapse(stats.fury, micros);
         }
     }
-}
-
-fn switch_weapon(
-    _: On<Start<crate::models::SwitchWeapon>>,
-    mut player: Single<&mut AttackState, With<PlayerCombatant>>,
-) {
-    player.weapon = match player.weapon {
-        Weapon::Fists => Weapon::Spear,
-        Weapon::Spear => Weapon::Fists,
-    };
 }
 
 /// `Fire` repeats while Attack is held, so holding and tapping both chain swings.
