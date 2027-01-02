@@ -6,13 +6,19 @@ use crate::schema::*;
 #[spacetimedb::reducer]
 pub fn join_game(ctx: &spacetimedb::ReducerContext, name: Option<String>, world_id: u32) {
     let now = ctx.timestamp.to_micros_since_unix_epoch();
+    reset_world(ctx, world_id);
     clear_effects(ctx);
     if let Some(existing) = ctx.db.player().identity().find(ctx.sender()) {
+        let switched_worlds = existing.online && existing.world_id != world_id;
+        let previous_world = existing.world_id;
         ctx.db.player().identity().update(Player {
             online: true,
             world_id,
             ..reset_player(existing, now)
         });
+        if switched_worlds {
+            reset_world(ctx, previous_world);
+        }
     } else {
         ctx.db.player().insert(Player {
             identity: ctx.sender(),
@@ -43,8 +49,6 @@ pub fn join_game(ctx: &spacetimedb::ReducerContext, name: Option<String>, world_
 
     if world_id == 0 && ctx.db.horde_state().world_id().find(world_id).is_none() {
         crate::horde::start_horde(ctx, world_id);
-    } else if world_id != 0 {
-        clear_solo_world(ctx, world_id);
     }
 }
 
@@ -87,25 +91,27 @@ pub fn respawn(ctx: &spacetimedb::ReducerContext) {
     restart_run(ctx);
 }
 
-/// Full run restart: respawn the player and clear all enemies in their world.
+/// Respawn the player and reset solo runs.
 #[spacetimedb::reducer]
 pub fn restart_run(ctx: &spacetimedb::ReducerContext) {
     let Some(player) = ctx.db.player().identity().find(ctx.sender()) else {
         return;
     };
 
-    let world_id = player.world_id;
     clear_effects(ctx);
-    clear_solo_world(ctx, world_id);
+    reset_world(ctx, player.world_id);
     let now = ctx.timestamp.to_micros_since_unix_epoch();
     ctx.db.player().identity().update(reset_player(player, now));
 }
 
-fn clear_solo_world(ctx: &spacetimedb::ReducerContext, world_id: u32) {
-    if world_id != 0 {
-        ctx.db.enemy().world_id().delete(world_id);
-        ctx.db.world_pause().world_id().delete(world_id);
+fn reset_world(ctx: &spacetimedb::ReducerContext, world_id: u32) {
+    let players = ctx.db.player();
+    if world_id == 0 && players.iter().any(|p| p.online && p.world_id == world_id) {
+        return;
     }
+    ctx.db.enemy().world_id().delete(world_id);
+    ctx.db.world_pause().world_id().delete(world_id);
+    ctx.db.horde_state().world_id().delete(world_id);
 }
 
 #[spacetimedb::reducer]
@@ -122,7 +128,6 @@ pub fn on_disconnect(ctx: &spacetimedb::ReducerContext) {
 
 fn set_player_offline(ctx: &spacetimedb::ReducerContext) {
     if let Some(player) = ctx.db.player().identity().find(ctx.sender()) {
-        let world_id = player.world_id;
         clear_effects(ctx);
 
         ctx.db.player().identity().update(Player {
@@ -131,6 +136,6 @@ fn set_player_offline(ctx: &spacetimedb::ReducerContext) {
             ..player
         });
 
-        clear_solo_world(ctx, world_id);
+        reset_world(ctx, player.world_id);
     }
 }
