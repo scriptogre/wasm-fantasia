@@ -19,6 +19,8 @@ nonstandard_macro_braces = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [patch.crates-io]
+# Safari WebGPU needs direct texture sampling until Bevy ships #26780.
+bevy_pbr = { git = "https://github.com/semio-ai/bevy_pbr-safari-fixed", rev = "ae917f337b28118c1461ee24a13d6d9e40f31010" }
 tokio-tungstenite-wasm = { path = "crates/tokio-tungstenite-wasm" }
 bevy_third_person_camera = { path = "crates/bevy_third_person_camera" }
 
