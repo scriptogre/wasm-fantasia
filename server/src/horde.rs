@@ -10,19 +10,13 @@ const SPAWN_RADIUS_MAX: f32 = 50.0;
 /// Hard cap on enemy count per world to prevent unbounded accumulation.
 const MAX_ENEMIES: usize = 2000;
 
-/// Insert or reset the horde state for a world, activating continuous spawning.
 pub fn start_horde(ctx: &spacetimedb::ReducerContext, world_id: u32) {
-    let state = HordeState {
+    ctx.db.horde_state().insert(HordeState {
         world_id,
         active: true,
         elapsed_secs: 0.0,
         spawn_accumulator: 0.0,
-    };
-    if ctx.db.horde_state().world_id().find(world_id).is_some() {
-        ctx.db.horde_state().world_id().update(state);
-    } else {
-        ctx.db.horde_state().insert(state);
-    }
+    });
 }
 
 /// Advance the horde spawner for one tick, spawning enemies as needed.
