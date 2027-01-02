@@ -29,7 +29,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                tick_dying,
+                tick_dying.before(bevy_open_vat::system::link_vat_meshes),
                 sync_life_state
                     .run_if(in_state(Screen::Gameplay).or_else(in_state(Screen::GameOver))),
             ),
@@ -188,9 +188,12 @@ mod tests {
 
     #[test]
     fn keep_only_bodies_the_server_confirms() {
+        use bevy_open_vat::{prelude::VatAnimator, system::link_vat_meshes};
+
         let mut app = App::new();
         app.init_resource::<Time>()
-            .add_systems(Update, tick_dying);
+            .add_systems(Update, link_vat_meshes)
+            .add_plugins(plugin);
         let mut spawn = |confirmed| {
             app.world_mut()
                 .spawn((
@@ -202,6 +205,10 @@ mod tests {
                 .id()
         };
         let (killed, mispredicted) = (spawn(true), spawn(false));
+        app.world_mut()
+            .entity_mut(killed)
+            .insert(VatAnimator::new(default(), default(), default()))
+            .with_child(MeshMaterial3d::<StandardMaterial>::default());
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_secs_f32(PREDICTION_TIMEOUT));
