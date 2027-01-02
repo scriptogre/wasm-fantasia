@@ -7,28 +7,11 @@ default: spacetimedb
 
 # Run WASM dev server
 web: spacetimedb
-    just _web run --features web,dev web -U multi-threading --host 0.0.0.0 --open
-
-# Remove this override when Bevy ships https://github.com/bevyengine/bevy/pull/26780
-_web command *args:
     #!/usr/bin/env bash
     set -euo pipefail
     rustup toolchain install {{web_toolchain}} --profile minimal -c rust-src -t wasm32-unknown-unknown
     command -v bevy &>/dev/null || cargo install --git https://github.com/TheBevyFlock/bevy_cli --locked bevy_cli
-    pbr="$PWD/target/bevy_pbr-0.20.1-safari"
-    if [[ ! -d "$pbr" ]]; then
-        manifest=$(cargo metadata --locked --format-version 1 --filter-platform wasm32-unknown-unknown | jq -er '.packages[] | select(.name == "bevy_pbr" and .version == "0.20.1").manifest_path')
-        mkdir -p target
-        tmp=$(mktemp -d target/safari.XXXXXXXX)
-        trap 'rm -rf "$tmp"' EXIT
-        curl -fsSL https://github.com/bevyengine/bevy/commit/7ac53c4deceb3f702ba043179cdd7a5db0ac360f.diff -o "$tmp/fix.diff"
-        echo "7373e138af150218f0b053936aed9ce1f10002a339d2a989c6d66b07deda3805  $tmp/fix.diff" | shasum -a 256 -c -
-        cp -R "${manifest%/*}" "$tmp/pbr"
-        git apply -C1 -p3 --directory="$tmp/pbr" "$tmp/fix.diff"
-        mv "$tmp/pbr" "$pbr"
-    fi
-    (cd client && \
-        rustup run {{web_toolchain}} bevy {{command}} --config "paths=['$pbr']" --yes --no-default-features {{args}})
+    cd client && rustup run {{web_toolchain}} bevy run --yes --no-default-features --features web,dev web -U multi-threading --host 0.0.0.0 --open
 
 
 spacetime := env('HOME') / ".local/bin/spacetime"
@@ -74,7 +57,9 @@ build:
     cp -r client/assets dist/native/
     echo "Native bundle ready at dist/native/"
     echo "Building WASM client..."
-    just _web build --features web --release web -U multi-threading --bundle
+    rustup toolchain install {{web_toolchain}} --profile minimal -c rust-src -t wasm32-unknown-unknown
+    command -v bevy &>/dev/null || cargo install --git https://github.com/TheBevyFlock/bevy_cli --locked bevy_cli
+    cd client && rustup run {{web_toolchain}} bevy build --yes --no-default-features --features web --release web -U multi-threading --bundle
     echo "WASM bundle ready at dist/web/"
 
 # Per-system profiling — press F9 in-game for timing breakdown
@@ -147,7 +132,8 @@ build-web:
     #!/usr/bin/env bash
     set -euo pipefail
     CARGO_ENCODED_RUSTFLAGS="" cargo +stable build -p game-server --target wasm32-unknown-unknown --release
-    just _web build --features web --release web -U multi-threading --bundle
+    rustup toolchain install {{web_toolchain}} --profile minimal -c rust-src -t wasm32-unknown-unknown
+    cd client && rustup run {{web_toolchain}} bevy build --yes --no-default-features --features web --release web -U multi-threading --bundle
 
 # Wipe SpacetimeDB data and redeploy module
 db-reset:
