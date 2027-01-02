@@ -6,6 +6,11 @@ use crate::schema::*;
 #[spacetimedb::reducer]
 pub fn join_game(ctx: &spacetimedb::ReducerContext, name: Option<String>, world_id: u32) {
     let now = ctx.timestamp.to_micros_since_unix_epoch();
+    if world_id == 0 && !ctx.db.player().iter().any(|p| p.online && p.world_id == 0) {
+        ctx.db.enemy().world_id().delete(world_id);
+        ctx.db.world_pause().world_id().delete(world_id);
+        crate::horde::start_horde(ctx, world_id);
+    }
     clear_effects(ctx);
     if let Some(existing) = ctx.db.player().identity().find(ctx.sender()) {
         ctx.db.player().identity().update(Player {
@@ -41,11 +46,7 @@ pub fn join_game(ctx: &spacetimedb::ReducerContext, name: Option<String>, world_
         });
     }
 
-    if world_id == 0 && ctx.db.horde_state().world_id().find(world_id).is_none() {
-        crate::horde::start_horde(ctx, world_id);
-    } else if world_id != 0 {
-        clear_solo_world(ctx, world_id);
-    }
+    clear_solo_world(ctx, world_id);
 }
 
 /// Return a player reset to full health at the spawn point.
