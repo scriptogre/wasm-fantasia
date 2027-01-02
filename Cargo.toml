@@ -21,6 +21,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 [patch.crates-io]
 tokio-tungstenite-wasm = { path = "crates/tokio-tungstenite-wasm" }
 bevy_third_person_camera = { path = "crates/bevy_third_person_camera" }
+# Safari WebGPU fix for 0.20.1: https://github.com/bevyengine/bevy/pull/26780
+bevy_pbr = { path = "crates/bevy_pbr" }
 
 [profile.dev]
 opt-level = 1
